@@ -175,10 +175,13 @@ export const onJobRequestCreated = onDocumentCreated({
         console.log(
           `[onJobRequestCreated] Verified ProspectPlus CRM sync for sub-customer ${customerId} (${syncJson.companyName})`
         );
-        // Ensure request and lpoconnect sub-customer doc have the prefixed company name, string IDs, and resolved franchisee
+        // Ensure request and lpoconnect sub-customer doc have the clean (unprefixed) company name in LPO Plus
+        const cleanCompanyName = String(syncJson.companyName || data.customer?.company || "")
+          .replace(/^lpo\s*-\s*/i, "")
+          .trim();
         const updatedCustomer = {
           ...(data.customer || {}),
-          company: syncJson.companyName || data.customer?.company,
+          company: cleanCompanyName || data.customer?.company,
           netsuiteId: customerId,
           franchisee: syncJson.franchisee || data.customer?.franchisee || "",
           franchiseeText: syncJson.franchiseeText || data.customer?.franchiseeText || "",
@@ -201,8 +204,8 @@ export const onJobRequestCreated = onDocumentCreated({
               companyId: customerId,
               customerInternalId: customerId,
               netsuiteId: customerId,
-              companyName: syncJson.companyName || updatedCustomer.company,
-              company_name: syncJson.companyName || updatedCustomer.company,
+              companyName: cleanCompanyName || updatedCustomer.company,
+              company_name: cleanCompanyName || updatedCustomer.company,
               street: data.customer?.address || lpoDetails.address1 || "",
               address1: data.customer?.address || lpoDetails.address1 || "",
               franchisee: syncJson.franchisee || lpoDetails.franchisee || "",
@@ -3990,8 +3993,8 @@ export const createCustomerViaCrm = onCall(
       salesRecordInternalId,
       lpoParentInternalID: lpoId,
       lpo_id: lpoId,
-      companyName: effectiveCompanyName,
-      company_name: effectiveCompanyName,
+      companyName: unprefixedCompany,
+      company_name: unprefixedCompany,
       firstName: customer.firstName || "",
       first_name: customer.firstName || "",
       lastName: customer.lastName || "",
@@ -4037,7 +4040,8 @@ export const createCustomerViaCrm = onCall(
       customerEntityId: customerEntityId || newNumericId,
       leadId: newNumericId,
       salesRecordInternalId,
-      companyName: effectiveCompanyName,
+      companyName: unprefixedCompany,
+      crmCompanyName: effectiveCompanyName,
       franchisee: matchedFranchiseeId,
       franchiseeText: matchedFranchiseeName,
       status: initialStatus,

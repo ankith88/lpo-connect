@@ -55,6 +55,7 @@ interface LpoContextType {
   updateUserData: (data: Partial<UserMetadata>) => Promise<void>;
   isAdmin: boolean;
   isRealAdmin: boolean;
+  isSuperAdmin: boolean;
   isImpersonating: boolean;
   impersonatedSession: ImpersonatedSession | null;
   loginAsLpo: (target: ImpersonatedSession) => Promise<void>;
@@ -64,6 +65,7 @@ interface LpoContextType {
   selectedLpoIds: string[];
   setSelectedLpoIds: (ids: string[]) => void;
   allLpos: LpoMetadata[];
+  refreshLpos: () => Promise<void>;
   awaitingTcCount: number;
 }
 
@@ -83,6 +85,7 @@ const LpoContext = createContext<LpoContextType>({
   updateUserData: async () => {},
   isAdmin: false,
   isRealAdmin: false,
+  isSuperAdmin: false,
   isImpersonating: false,
   impersonatedSession: null,
   loginAsLpo: async () => {},
@@ -92,6 +95,7 @@ const LpoContext = createContext<LpoContextType>({
   selectedLpoIds: ['all'],
   setSelectedLpoIds: () => {},
   allLpos: [],
+  refreshLpos: async () => {},
   awaitingTcCount: 0,
 });
 
@@ -198,6 +202,11 @@ export const LpoProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     realUserData?.uid === SUPER_ADMIN_ID ||
     user?.uid === SUPER_ADMIN_ID;
 
+  const isSuperAdmin =
+    realUserData?.role === 'superadmin' ||
+    realUserData?.uid === SUPER_ADMIN_ID ||
+    user?.uid === SUPER_ADMIN_ID;
+
   const isImpersonating = Boolean(isRealAdmin && impersonatedSession?.lpo_id);
 
   // When impersonating an LPO, act as that LPO operator across LPO views
@@ -237,6 +246,41 @@ export const LpoProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
     setSelectedLpoIdsState(ids);
+  };
+
+  const fetchActiveLpos = async (): Promise<LpoMetadata[]> => {
+    const lposSnapshot = await getDocs(collection(db, 'lpo'));
+    return lposSnapshot.docs
+      .filter(doc => {
+        const data = doc.data();
+        // Filter out disabled or lost accounts
+        if (data.disabled === true || data.status === 'Lost' || data.status === 'inactive') {
+          return false;
+        }
+        // Must have at least one valid name/location field
+        const hasName = data.name || data.location || data.companyName || data.lpoName || data.franchiseeText || data.city || data.suburb;
+        return Boolean(hasName);
+      })
+      .map(doc => {
+        const data = doc.data();
+        const resolvedName = resolveLpoName(doc.id, data);
+        return {
+          id: doc.id,
+          ...data,
+          name: resolvedName,
+        } as LpoMetadata;
+      })
+      .filter(l => Boolean(l.id && l.name && !/^\d+$/.test(l.name)))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  };
+
+  const refreshLpos = async () => {
+    try {
+      const sanitizedLpos = await fetchActiveLpos();
+      setAllLpos(sanitizedLpos);
+    } catch (err) {
+      console.error("Error refreshing LPOs:", err);
+    }
   };
 
   const setSelectedLpoId = (idOrIds: string | string[]) => {
@@ -369,29 +413,7 @@ export const LpoProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
           // If admin, fetch all active LPOs for the filter list
           if (isUserAdmin) {
-            const lposSnapshot = await getDocs(collection(db, 'lpo'));
-            const sanitizedLpos = lposSnapshot.docs
-              .filter(doc => {
-                const data = doc.data();
-                // Filter out disabled or lost accounts
-                if (data.disabled === true || data.status === 'Lost' || data.status === 'inactive') {
-                  return false;
-                }
-                // Must have at least one valid name/location field
-                const hasName = data.name || data.location || data.companyName || data.lpoName || data.franchiseeText || data.city || data.suburb;
-                return Boolean(hasName);
-              })
-              .map(doc => {
-                const data = doc.data();
-                const resolvedName = resolveLpoName(doc.id, data);
-                return {
-                  id: doc.id,
-                  ...data,
-                  name: resolvedName,
-                } as LpoMetadata;
-              })
-              .filter(l => Boolean(l.id && l.name && !/^\d+$/.test(l.name)))
-              .sort((a, b) => a.name.localeCompare(b.name));
+            const sanitizedLpos = await fetchActiveLpos();
             setAllLpos(sanitizedLpos);
 
             // Refresh impersonated LPO metadata if active
@@ -521,6 +543,7 @@ export const LpoProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updateUserData,
       isAdmin,
       isRealAdmin,
+      isSuperAdmin,
       isImpersonating,
       impersonatedSession,
       loginAsLpo,
@@ -530,6 +553,7 @@ export const LpoProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       selectedLpoIds: effectiveSelectedLpoIds,
       setSelectedLpoIds,
       allLpos,
+      refreshLpos,
       awaitingTcCount
     }}>
       {children}

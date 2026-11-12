@@ -783,7 +783,7 @@ const NewJobForm: React.FC = () => {
 
         const resolvedCustomerId = nsResult.customerInternalId ? String(nsResult.customerInternalId) : formData.customer.netsuiteId;
         const unprefixed = formData.customer.company.replace(/^lpo\s*-\s*/i, '').trim();
-        const resolvedCompanyName = nsResult.companyName || (formData.billing === 'lpo' ? `LPO - ${unprefixed}` : formData.customer.company);
+        const resolvedCompanyName = (nsResult.companyName ? nsResult.companyName.replace(/^lpo\s*-\s*/i, '').trim() : unprefixed) || formData.customer.company;
 
         effectiveFormData = {
           ...formData,
@@ -930,11 +930,19 @@ const NewJobForm: React.FC = () => {
     if (!lpo || !formData.customer.company) return;
     setLoading(true);
     try {
-      const q = query(
+      const cleanCompanyName = formData.customer.company.replace(/^lpo\s*-\s*/i, '').trim();
+      let q = query(
         collection(db, `lpo/${lpo.id}/customers`), 
-        where('companyName', '==', formData.customer.company)
+        where('companyName', '==', cleanCompanyName)
       );
-      const snap = await getDocs(q);
+      let snap = await getDocs(q);
+      if (snap.empty && cleanCompanyName !== formData.customer.company) {
+        q = query(
+          collection(db, `lpo/${lpo.id}/customers`), 
+          where('companyName', '==', formData.customer.company)
+        );
+        snap = await getDocs(q);
+      }
       if (!snap.empty) {
         const c = snap.docs[0].data();
         setCustomerStatus(c.status || "Active");

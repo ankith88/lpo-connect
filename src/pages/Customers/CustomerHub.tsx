@@ -13,19 +13,22 @@ import {
   Building2,
   Edit2,
   UserMinus,
-  StickyNote
+  StickyNote,
+  Trash2
 } from 'lucide-react';
 import LoadingScreen from '../../components/LoadingScreen';
 import EditCustomerModal from '../../components/EditCustomerModal';
 import CancelCustomerModal from '../../components/CancelCustomerModal';
 import CustomerNotesModal from '../../components/CustomerNotesModal';
+import DeleteCustomerModal from '../../components/DeleteCustomerModal';
 import { collection, query, getDocs, orderBy, where } from 'firebase/firestore';
 import { db } from '../../firebase/config';
 import { useLpo } from '../../context/LpoContext';
 import CustomSelect from '../../components/CustomSelect';
 
 const CustomerHub: React.FC = () => {
-  const { lpo, isAdmin, allLpos, selectedLpoIds, setSelectedLpoIds } = useLpo();
+  const { lpo, isAdmin, isRealAdmin, isSuperAdmin, allLpos, selectedLpoIds, setSelectedLpoIds } = useLpo();
+  const isPrivileged = isAdmin || isRealAdmin || isSuperAdmin;
   const [customers, setCustomers] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
@@ -39,6 +42,8 @@ const CustomerHub: React.FC = () => {
   const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
   const [notesCustomer, setNotesCustomer] = useState<any | null>(null);
   const [isNotesModalOpen, setIsNotesModalOpen] = useState(false);
+  const [deletingCustomer, setDeletingCustomer] = useState<any | null>(null);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
 
   useEffect(() => {
     const fetchCustomers = async () => {
@@ -367,6 +372,18 @@ const CustomerHub: React.FC = () => {
                                       <UserMinus size={14} />
                                    </button>
                                  )}
+                                 {isPrivileged && (
+                                   <button 
+                                     className="action-btn-pill delete" 
+                                     onClick={() => {
+                                       setDeletingCustomer(customer);
+                                       setIsDeleteModalOpen(true);
+                                     }}
+                                     title="Delete Subcustomer from Database"
+                                   >
+                                      <Trash2 size={14} />
+                                   </button>
+                                 )}
                               </div>
                            </div>
 
@@ -495,12 +512,28 @@ const CustomerHub: React.FC = () => {
         onUpdate={(updatedCust) => {
           setCustomers(prev => prev.map(c => c.id === updatedCust.id ? updatedCust : c));
         }}
+        onOpenDeleteModal={(cust) => {
+          setDeletingCustomer(cust);
+          setIsDeleteModalOpen(true);
+        }}
       />
 
       <CustomerNotesModal 
         isOpen={isNotesModalOpen}
         onClose={() => setIsNotesModalOpen(false)}
         customer={notesCustomer}
+      />
+
+      <DeleteCustomerModal
+        isOpen={isDeleteModalOpen}
+        onClose={() => {
+          setIsDeleteModalOpen(false);
+          setDeletingCustomer(null);
+        }}
+        customer={deletingCustomer}
+        onDeleted={(deletedId) => {
+          setCustomers(prev => prev.filter(c => c.id !== deletedId));
+        }}
       />
 
       <style>{`
@@ -581,6 +614,8 @@ const CustomerHub: React.FC = () => {
         }
         .action-btn-pill:hover { background: var(--ink); color: white; border-color: var(--ink); }
         .action-btn-pill.cancel:hover { background: #dc2626; color: white; border-color: #dc2626; }
+        .action-btn-pill.delete { color: #dc2626; }
+        .action-btn-pill.delete:hover { background: #dc2626; color: white; border-color: #dc2626; }
 
         .card-body { border-top: 1px solid var(--cream-warm); border-bottom: 1px solid var(--cream-warm); padding: 16px 0; margin-bottom: 16px; display: flex; flex-direction: column; gap: 10px; }
         .contact-item { display: flex; align-items: center; gap: 10px; color: var(--ink-soft); font-size: 0.85rem; font-weight: 600; }

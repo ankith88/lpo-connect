@@ -306,7 +306,15 @@ const App: React.FC = () => {
           <Route path="/admin/users" element={
             <AdminRoute>
               <AppLayout>
-                <UserManagement />
+                <UserManagement initialTab="users" />
+              </AppLayout>
+            </AdminRoute>
+          } />
+
+          <Route path="/admin/lpos" element={
+            <AdminRoute>
+              <AppLayout>
+                <UserManagement initialTab="lpos" />
               </AppLayout>
             </AdminRoute>
           } />

@@ -1,6 +1,6 @@
 // Head Office User Management Page
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { 
   Users, 
   UserPlus, 
@@ -15,8 +15,11 @@ import {
   Edit2,
   LogIn,
   PlusCircle,
-  CheckCircle2
+  CheckCircle2,
+  MapPin
 } from 'lucide-react';
+import DeleteLpoModal from '../../components/DeleteLpoModal';
+import type { LpoMetadata } from '../../context/LpoContext';
 import { collection, query, getDocs, doc, deleteDoc } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { db, functions } from '../../firebase/config';
@@ -34,8 +37,33 @@ interface UserRecord {
   mobile?: string;
 }
 
-const UserManagement: React.FC = () => {
+interface UserManagementProps {
+  initialTab?: 'users' | 'lpos';
+}
+
+const UserManagement: React.FC<UserManagementProps> = ({ initialTab = 'users' }) => {
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const urlTab = searchParams.get('tab') as 'users' | 'lpos' | null;
+  const [activeTab, setActiveTab] = useState<'users' | 'lpos'>(
+    urlTab === 'lpos' || initialTab === 'lpos' ? 'lpos' : 'users'
+  );
+
+  useEffect(() => {
+    if (urlTab === 'users' || urlTab === 'lpos') {
+      setActiveTab(urlTab);
+    } else if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [urlTab, initialTab]);
+
+  const handleTabChange = (tab: 'users' | 'lpos') => {
+    setActiveTab(tab);
+    setSearchParams({ tab });
+  };
+
+  const [deletingLpo, setDeletingLpo] = useState<LpoMetadata | null>(null);
+  const [isDeleteLpoModalOpen, setIsDeleteLpoModalOpen] = useState(false);
   const {
     allLpos,
     isAdmin,
@@ -271,10 +299,22 @@ const UserManagement: React.FC = () => {
     }
   };
 
+  const isPrivileged = isAdmin || isRealAdmin || isSuperAdmin;
+
   const filteredUsers = users.filter(u => 
     u.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
     u.lpoName?.toLowerCase().includes(searchTerm.toLowerCase())
   );
+
+  const filteredLpos = allLpos.filter(l => {
+    const term = searchTerm.toLowerCase();
+    const nameMatch = l.name.toLowerCase().includes(term);
+    const idMatch = l.id.toLowerCase().includes(term);
+    const suburbMatch = (l.suburb || l.city || '').toLowerCase().includes(term);
+    const stateMatch = (l.state || '').toLowerCase().includes(term);
+    const postcodeMatch = (l.postcode || l.zip || '').toString().includes(term);
+    return nameMatch || idMatch || suburbMatch || stateMatch || postcodeMatch;
+  });
 
   return (
     <div className="user-mgmt-premium">
@@ -348,12 +388,33 @@ const UserManagement: React.FC = () => {
           </div>
         )}
 
+        <div className="admin-tabs-container">
+          <button 
+            type="button"
+            className={`admin-tab-btn ${activeTab === 'users' ? 'active' : ''}`}
+            onClick={() => handleTabChange('users')}
+          >
+            <Users size={16} />
+            <span>User Accounts</span>
+            <span className="tab-count-pill">{users.length}</span>
+          </button>
+          <button 
+            type="button"
+            className={`admin-tab-btn ${activeTab === 'lpos' ? 'active' : ''}`}
+            onClick={() => handleTabChange('lpos')}
+          >
+            <Building2 size={16} />
+            <span>LPO Facilities</span>
+            <span className="tab-count-pill">{allLpos.length}</span>
+          </button>
+        </div>
+
         <div className="glass-card filter-bar">
           <div className="search-pill">
             <Search size={18} />
             <input 
               type="text" 
-              placeholder="Search by email or LPO..." 
+              placeholder={activeTab === 'users' ? 'Search by email or LPO...' : 'Search LPO by name, ID, suburb, or postcode...'} 
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
             />
@@ -361,8 +422,8 @@ const UserManagement: React.FC = () => {
         </div>
 
         {loading ? (
-          <LoadingScreen fullScreen={false} message="Syncing User Directory" />
-        ) : (
+          <LoadingScreen fullScreen={false} message="Syncing Directory" />
+        ) : activeTab === 'users' ? (
           <div className="users-table-container glass-card">
             <table className="users-table">
               <thead>
@@ -482,6 +543,113 @@ const UserManagement: React.FC = () => {
                   <tr>
                     <td colSpan={4} className="empty-row">
                       No users found matching your search.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="users-table-container glass-card">
+            <table className="users-table">
+              <thead>
+                <tr>
+                  <th>LPO Facility</th>
+                  <th>Location</th>
+                  <th>Assigned Operators</th>
+                  <th className="text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredLpos.map((l) => {
+                  const assignedUsers = users.filter(u => u.lpo_id === l.id);
+                  const isCurrentlyImpersonated = impersonatedSession?.lpo_id === l.id;
+                  const locationStr = [l.address || l.address1, l.suburb || l.city, l.state, l.postcode || l.zip]
+                    .filter(Boolean)
+                    .join(', ');
+
+                  return (
+                    <tr key={l.id} className={isCurrentlyImpersonated ? 'impersonated-row' : ''}>
+                      <td>
+                        <div className="user-cell">
+                          <div className="user-avatar lpo-facility-avatar">
+                            <Building2 size={18} />
+                          </div>
+                          <div className="user-info">
+                            <span className="user-email">{l.name}</span>
+                            <span className="user-id">LPO ID: {l.id}</span>
+                          </div>
+                        </div>
+                      </td>
+                      <td>
+                        <div className="lpo-location-cell">
+                          {locationStr ? (
+                            <>
+                              <MapPin size={14} />
+                              <span>{locationStr}</span>
+                            </>
+                          ) : (
+                            <span className="global-access">No address specified</span>
+                          )}
+                        </div>
+                      </td>
+                      <td>
+                        <div className="assigned-operators-cell">
+                          {assignedUsers.length > 0 ? (
+                            assignedUsers.map(u => (
+                              <span key={u.uid} className="operator-pill" title={u.email}>
+                                <Users size={11} />
+                                <span>{u.email}</span>
+                              </span>
+                            ))
+                          ) : (
+                            <span className="unassigned-text">No operators assigned</span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="text-right">
+                        <div className="table-actions">
+                          <button
+                            className={`btn-login-lpo ${isCurrentlyImpersonated ? 'active' : ''}`}
+                            onClick={() => handleQuickLoginByLpoId(l.id, '/dashboard')}
+                            disabled={loggingInUid === l.id}
+                            title={`Login as ${l.name} to manage and create jobs`}
+                          >
+                            <LogIn size={14} />
+                            <span>
+                              {isCurrentlyImpersonated ? 'Manage LPO Jobs' : 'Login as LPO'}
+                            </span>
+                          </button>
+                          <button
+                            className="btn-create-job-lpo"
+                            onClick={() => handleQuickLoginByLpoId(l.id, '/new-job')}
+                            disabled={loggingInUid === l.id}
+                            title={`Login as ${l.name} and create a job`}
+                          >
+                            <PlusCircle size={14} />
+                            <span>Create Job</span>
+                          </button>
+                          {isPrivileged && (
+                            <button
+                              className="btn-icon-danger"
+                              onClick={() => {
+                                setDeletingLpo(l);
+                                setIsDeleteLpoModalOpen(true);
+                              }}
+                              title="Permanently Delete LPO from Database"
+                            >
+                              <Trash2 size={18} />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {filteredLpos.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="empty-row">
+                      No LPO facilities found matching your search.
                     </td>
                   </tr>
                 )}
@@ -774,7 +942,23 @@ const UserManagement: React.FC = () => {
                             </div>
                           </div>
                         </div>
-                        {isSelected && <CheckCircle2 size={16} className="lpo-picker-check" />}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                          {isPrivileged && (
+                            <button
+                              type="button"
+                              className="btn-picker-delete"
+                              title="Delete LPO from database"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setDeletingLpo(l);
+                                setIsDeleteLpoModalOpen(true);
+                              }}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          )}
+                          {isSelected && <CheckCircle2 size={16} className="lpo-picker-check" />}
+                        </div>
                       </div>
                     );
                   })}
@@ -811,6 +995,18 @@ const UserManagement: React.FC = () => {
           </div>
         </div>
       </div>
+
+      <DeleteLpoModal
+        isOpen={isDeleteLpoModalOpen}
+        onClose={() => {
+          setIsDeleteLpoModalOpen(false);
+          setDeletingLpo(null);
+        }}
+        lpo={deletingLpo}
+        onDeleted={() => {
+          fetchUsers();
+        }}
+      />
 
       <style>{`
         .user-mgmt-premium { min-height: 100vh; background: var(--offwhite); position: relative; overflow-x: hidden; }
@@ -986,6 +1182,105 @@ const UserManagement: React.FC = () => {
           .header-right { width: 100%; flex-direction: column; }
           .btn-premium-action, .btn-secondary-action { width: 100%; justify-content: center; }
           .active-impersonation-card { flex-direction: column; align-items: flex-start; }
+        }
+
+        .admin-tabs-container {
+          display: flex;
+          gap: 12px;
+          margin-bottom: 20px;
+        }
+        .admin-tab-btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 10px;
+          padding: 12px 20px;
+          border-radius: 14px;
+          border: 1px solid rgba(255, 255, 255, 0.4);
+          background: rgba(255, 255, 255, 0.6);
+          backdrop-filter: blur(10px);
+          color: var(--ink-soft);
+          font-weight: 700;
+          font-size: 0.9rem;
+          cursor: pointer;
+          transition: all 0.2s;
+        }
+        .admin-tab-btn:hover {
+          background: rgba(255, 255, 255, 0.9);
+          color: var(--ink);
+          transform: translateY(-1px);
+        }
+        .admin-tab-btn.active {
+          background: var(--ink);
+          color: white;
+          border-color: var(--ink);
+          box-shadow: 0 4px 14px rgba(26, 61, 51, 0.15);
+        }
+        .admin-tab-btn.active .tab-count-pill {
+          background: rgba(255, 255, 255, 0.2);
+          color: white;
+        }
+        .tab-count-pill {
+          font-size: 0.75rem;
+          font-weight: 800;
+          background: rgba(26, 61, 51, 0.08);
+          color: var(--ink);
+          padding: 2px 8px;
+          border-radius: 10px;
+        }
+        .user-avatar.lpo-facility-avatar {
+          background: #1a3d33;
+        }
+        .lpo-location-cell {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          color: var(--ink);
+          font-size: 0.85rem;
+          font-weight: 600;
+        }
+        .lpo-location-cell svg {
+          color: var(--ink-soft);
+          flex-shrink: 0;
+        }
+        .assigned-operators-cell {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 6px;
+          align-items: center;
+        }
+        .operator-pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          background: rgba(26, 61, 51, 0.06);
+          color: var(--ink);
+          padding: 3px 8px;
+          border-radius: 6px;
+          font-size: 0.75rem;
+          font-weight: 600;
+        }
+        .unassigned-text {
+          font-style: italic;
+          font-size: 0.8rem;
+          color: var(--ink-soft);
+          opacity: 0.6;
+        }
+        .btn-picker-delete {
+          background: transparent;
+          border: none;
+          color: #dc2626;
+          opacity: 0.5;
+          cursor: pointer;
+          padding: 4px 6px;
+          border-radius: 6px;
+          transition: all 0.2s;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+        }
+        .btn-picker-delete:hover {
+          opacity: 1;
+          background: #fee2e2;
         }
       `}</style>
     </div>

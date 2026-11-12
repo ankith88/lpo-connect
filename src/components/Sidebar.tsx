@@ -13,7 +13,8 @@ import {
   Pin,
   PinOff,
   UserCircle,
-  Mail
+  Mail,
+  Building2
 } from 'lucide-react';
 import { auth } from '../firebase/config';
 import { useLpo } from '../context/LpoContext';
@@ -48,6 +49,7 @@ const Sidebar: React.FC = () => {
 
   const adminNavItems = [
     { name: 'User Management', icon: Users, path: '/admin/users' },
+    { name: 'LPO Management', icon: Building2, path: '/admin/lpos' },
     { name: 'Communications', icon: Mail, path: '/admin/communications' },
   ];
 
