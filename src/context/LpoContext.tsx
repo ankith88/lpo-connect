@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
 import { doc, getDoc, setDoc, updateDoc, collection, getDocs, query, where, onSnapshot } from 'firebase/firestore';
 import { auth, db } from '../firebase/config';
 import { requestNotificationPermission, saveTokenToFirestore } from '../utils/notifications';
@@ -355,7 +355,14 @@ export const LpoProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           let isUserAdmin = user.uid === SUPER_ADMIN_ID;
 
           if (userDoc.exists()) {
-            const data = userDoc.data() as UserMetadata;
+            const data = userDoc.data() as UserMetadata & { disabled?: boolean; status?: string };
+            if (data.disabled === true || data.status === 'inactive' || data.status === 'disabled') {
+              console.warn('User document is inactive; signing out.');
+              setRealUserData(null);
+              await signOut(auth);
+              setLoading(false);
+              return;
+            }
             setRealUserData({ ...data, uid: user.uid });
             const lpoId = data.lpo_id;
             setHasCompletedTourState(data.hasCompletedTour || false);
@@ -401,6 +408,13 @@ export const LpoProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             
             // Create the document asynchronously
             setDoc(doc(db, 'users', user.uid), adminData).catch(e => console.error("Auto-seed error:", e));
+          } else {
+            // No active users/{uid} doc found — clear userData and sign out stale auth session
+            console.warn('No active users/{uid} document found; signing out.');
+            setRealUserData(null);
+            await signOut(auth);
+            setLoading(false);
+            return;
           }
 
           if (!isUserAdmin) {

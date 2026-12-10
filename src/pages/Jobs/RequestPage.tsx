@@ -37,7 +37,8 @@ import CustomDatePicker from '../../components/CustomDatePicker';
 import LoadingScreen from '../../components/LoadingScreen';
 import AcceptingProgress from '../../components/AcceptingProgress';
 import PodModal from '../../components/PodModal';
-import { db } from '../../firebase/config';
+import { httpsCallable } from 'firebase/functions';
+import { db, functions } from '../../firebase/config';
 import { useLpo } from '../../context/LpoContext';
 import { formatDateForInput, parseLocalDate, getDayName } from '../../utils/scheduling';
 import { requestNotificationPermission, saveTokenToFirestore, onForegroundMessage } from '../../utils/notifications';
@@ -126,31 +127,42 @@ const RequestPage: React.FC = () => {
 
   // Fetch full customer details for franchisee list
   useEffect(() => {
-    if (!request?.lpo_id || !request?.netsuiteCustomerId) return;
+    if (!id || !request?.lpo_id || !request?.netsuiteCustomerId) return;
 
     const fetchCustomer = async () => {
       try {
-        const custDoc = await getDocs(query(
-          collection(db, `lpo/${request.lpo_id}/customers`),
-          where('customerInternalId', '==', request.netsuiteCustomerId)
-        ));
-        
-        if (!custDoc.empty) {
-          const data = custDoc.docs[0].data();
-          
-          // Parse franchisees
-          const ids = (data.franchisee || "").split(',').map((s: string) => s.trim()).filter(Boolean);
-          const names = (data.franchiseeText || "").split(',').map((s: string) => s.trim()).filter(Boolean);
-          
-          const list = ids.map((id: string, index: number) => ({
-            id,
-            name: names[index] || id
-          }));
-          
+        let list: { id: string; name: string }[] = [];
+
+        if (user) {
+          const custDoc = await getDocs(query(
+            collection(db, `lpo/${request.lpo_id}/customers`),
+            where('customerInternalId', '==', request.netsuiteCustomerId)
+          ));
+
+          if (!custDoc.empty) {
+            const data = custDoc.docs[0].data();
+            const ids = (data.franchisee || "").split(',').map((s: string) => s.trim()).filter(Boolean);
+            const names = (data.franchiseeText || "").split(',').map((s: string) => s.trim()).filter(Boolean);
+
+            list = ids.map((fid: string, index: number) => ({
+              id: fid,
+              name: names[index] || fid
+            }));
+          }
+        } else {
+          const getFranchisees = httpsCallable<{ requestId: string }, { franchisees: { id: string; name: string }[] }>(
+            functions,
+            'getPublicRequestFranchisees'
+          );
+          const result = await getFranchisees({ requestId: id });
+          list = result.data?.franchisees || [];
+        }
+
+        if (list.length > 0) {
           setFranchisees(list);
 
           // Default zee for operator or admin if missing
-          if ((isLpoUser || isAdmin) && !zeeParam && list.length > 0) {
+          if ((isLpoUser || isAdmin) && !zeeParam) {
             setSearchParams({ zee: list[0].id }, { replace: true });
           }
         }
@@ -160,7 +172,7 @@ const RequestPage: React.FC = () => {
     };
 
     fetchCustomer();
-  }, [request?.lpo_id, request?.netsuiteCustomerId, isLpoUser, isAdmin, zeeParam, setSearchParams]);
+  }, [id, user, request?.lpo_id, request?.netsuiteCustomerId, isLpoUser, isAdmin, zeeParam, setSearchParams]);
 
   useEffect(() => {
     // Request notification permission and save token

@@ -23,6 +23,7 @@ import {
   limit
 } from 'firebase/firestore';
 import { getFunctions, httpsCallable } from 'firebase/functions';
+import DOMPurify from 'dompurify';
 import { db } from '../../firebase/config';
 import { useLpo } from '../../context/LpoContext';
 
@@ -534,7 +535,12 @@ const AdminCommunications: React.FC = () => {
               <div className="email-body-container">
                 <div 
                   className="email-body" 
-                  dangerouslySetInnerHTML={{ __html: selectedComm.body }} 
+                  dangerouslySetInnerHTML={{
+                    __html: DOMPurify.sanitize(selectedComm.body || '', {
+                      USE_PROFILES: { html: true },
+                      ADD_ATTR: ['target'],
+                    }),
+                  }} 
                 />
               </div>
             </div>

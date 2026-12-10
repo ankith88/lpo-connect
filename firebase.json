@@ -1,5 +1,7 @@
 {
   "firestore": {
+    "database": "lpoconnect",
+    "rules": "firestore.rules",
     "indexes": "firestore.indexes.json"
   },
   "functions": {
@@ -18,6 +20,21 @@
       {
         "source": "**",
         "destination": "/index.html"
+      }
+    ],
+    "headers": [
+      {
+        "source": "**",
+        "headers": [
+          {
+            "key": "Content-Security-Policy",
+            "value": "default-src 'self'; script-src 'self' https://maps.googleapis.com https://maps.gstatic.com https://www.gstatic.com https://apis.google.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; media-src 'self' https://assets.mixkit.co; connect-src 'self' https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com https://*.cloudfunctions.net https://*.run.app https://*.firebasestorage.app https://1048144.extforms.netsuite.com https://prospectplus.com.au https://raw.githubusercontent.com https://maps.googleapis.com; frame-src 'self' https://mp-lpo-connect.firebaseapp.com https://accounts.google.com; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+          },
+          {
+            "key": "X-Content-Type-Options",
+            "value": "nosniff"
+          }
+        ]
       }
     ]
   }

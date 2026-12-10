@@ -38,7 +38,11 @@ const Schedules: React.FC = () => {
   const [isSupportModalOpen, setIsSupportModalOpen] = useState(false);
   const [supportJobId, setSupportJobId] = useState('');
   const [supportMetadata, setSupportMetadata] = useState<any>(null);
-  const [viewMode, setViewMode] = useState<'list' | 'calendar'>('calendar');
+  const [viewMode, setViewMode] = useState<'list' | 'calendar'>(() =>
+    typeof window !== 'undefined' && window.matchMedia('(max-width: 1024px)').matches
+      ? 'list'
+      : 'calendar'
+  );
   const [billingFilter, setBillingFilter] = useState<string[]>(['all']);
   const [currentMonth, setCurrentMonth] = useState(new Date());
 

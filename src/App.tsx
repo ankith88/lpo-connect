@@ -27,19 +27,19 @@ import AdminCommunications from './pages/Admin/AdminCommunications';
 import OnboardingTour from './components/OnboardingTour';
 
 const PrivateRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, loading } = useLpo();
+  const { user, userData, loading } = useLpo();
   
   if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/signin" />;
+  if (!user || !userData) return <Navigate to="/signin" />;
   
   return <>{children}</>;
 };
 
 const AdminRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, isAdmin, isRealAdmin, loading } = useLpo();
+  const { user, userData, isAdmin, isRealAdmin, loading } = useLpo();
   
   if (loading) return <LoadingScreen />;
-  if (!user) return <Navigate to="/signin" />;
+  if (!user || !userData) return <Navigate to="/signin" />;
   if (!isAdmin && !isRealAdmin) return <Navigate to="/dashboard" />;
   
   return <>{children}</>;

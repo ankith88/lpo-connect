@@ -1,0 +1,323 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Assumed Data Models
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {userId} (Firebase Auth UID)
+    // Fields:
+    //   - uid: string (optional on legacy docs, <= 128 chars, immutable for non-admins)
+    //   - email: string (optional, <= 254 chars)
+    //   - role: string (required, one of ['admin', 'superadmin', 'operator', 'lpoadmin'], immutable for non-admins)
+    //   - lpo_id: string (optional, <= 128 chars, immutable for non-admins)
+    //   - first_name: string (optional, <= 100 chars)
+    //   - last_name: string (optional, <= 100 chars)
+    //   - mobile: string (optional, <= 30 chars)
+    //   - hasCompletedTour: bool (optional)
+    //   - fcmTokens: list (optional, <= 50 items)
+    //   - createdAt: timestamp (optional)
+    //   - updatedAt: timestamp (optional)
+    //
+    // Collection: lpo
+    // Document ID: {lpoId}
+    // Subcollections: customers, customers/{customerId}/notes, invoices, etc.
+    // Fields:
+    //   - name: string (optional, <= 200 chars)
+    //   - Dynamic NetSuite metadata fields
+    //
+    // Collections: jobs, scheduled_jobs
+    // Document ID: {jobId}
+    // Fields:
+    //   - lpo_id: string (required, <= 128 chars, immutable for non-admins)
+    //   - status: string (optional, <= 64 chars)
+    //   - date: string (optional, <= 32 chars)
+    //   - originalRequestId: string (optional, <= 128 chars)
+    //   - Dynamic job/schedule & NetSuite metadata fields
+    //
+    // Collection: requests
+    // Document ID: {requestId}
+    // Fields:
+    //   - lpo_id: string (required, <= 128 chars, immutable on update)
+    //   - status: string (optional, <= 64 chars)
+    //   - chat: list (optional, <= 500 messages)
+    //   - customerTokens: list (optional, <= 50 tokens)
+    //   - netsuiteCustomerId: string (optional, <= 128 chars, immutable on public update)
+    //   - Dynamic request metadata fields
+    //
+    // Collection: communications
+    // Document ID: {commId}
+    // Fields:
+    //   - Admin-only email/communication records (timestamp, to, subject, body, etc.)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isSuperAdminUid() {
+      return isAuthenticated() && request.auth.uid == 'lwOQ8j5MSIdOiyR0VZ1zEvfpx7A3';
+    }
+
+    function userDocExists() {
+      return isAuthenticated() &&
+             exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function getUserData() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return userDocExists() &&
+             getUserData().role in ['admin', 'superadmin'];
+    }
+
+    function canAccessLpo(lpoId) {
+      return isAuthenticated() &&
+             userDocExists() &&
+             (getUserData().role in ['admin', 'superadmin'] || getUserData().lpo_id == lpoId);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidOptionalString(data, field, minLen, maxLen) {
+      return !(field in data) ||
+             (data[field] is string &&
+              data[field].size() >= minLen &&
+              data[field].size() <= maxLen);
+    }
+
+    function isValidOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    function isValidOptionalList(data, field, maxSize) {
+      return !(field in data) ||
+             (data[field] is list && data[field].size() <= maxSize);
+    }
+
+    // ===============================================================
+    // Domain Validators (Called in both create and update)
+    // ===============================================================
+
+    function isValidUser(data) {
+      return hasRequiredFields(['role']) &&
+             hasOnlyAllowedFields([
+               'uid', 'email', 'role', 'lpo_id',
+               'first_name', 'last_name', 'mobile',
+               'hasCompletedTour', 'fcmTokens',
+               'createdAt', 'updatedAt'
+             ]) &&
+             data.role is string &&
+             data.role in ['admin', 'superadmin', 'operator', 'lpoadmin'] &&
+             isValidOptionalString(data, 'uid', 1, 128) &&
+             isValidOptionalString(data, 'email', 0, 254) &&
+             isValidOptionalString(data, 'lpo_id', 0, 128) &&
+             isValidOptionalString(data, 'first_name', 0, 100) &&
+             isValidOptionalString(data, 'last_name', 0, 100) &&
+             isValidOptionalString(data, 'mobile', 0, 30) &&
+             isValidOptionalBool(data, 'hasCompletedTour') &&
+             isValidOptionalList(data, 'fcmTokens', 50) &&
+             (!('createdAt' in data) || data.createdAt is timestamp) &&
+             (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidLpoDoc(data) {
+      return data is map &&
+             isValidOptionalString(data, 'name', 0, 200) &&
+             isValidOptionalString(data, 'location', 0, 300) &&
+             isValidOptionalString(data, 'address', 0, 300);
+    }
+
+    function isValidJobOrSchedule(data) {
+      return hasRequiredFields(['lpo_id']) &&
+             data.lpo_id is string &&
+             data.lpo_id.size() > 0 &&
+             data.lpo_id.size() <= 128 &&
+             isValidOptionalString(data, 'status', 1, 64) &&
+             isValidOptionalString(data, 'date', 0, 32) &&
+             isValidOptionalString(data, 'originalRequestId', 0, 128);
+    }
+
+    function isValidRequest(data) {
+      return hasRequiredFields(['lpo_id']) &&
+             data.lpo_id is string &&
+             data.lpo_id.size() > 0 &&
+             data.lpo_id.size() <= 128 &&
+             isValidOptionalString(data, 'status', 1, 64) &&
+             isValidOptionalString(data, 'netsuiteCustomerId', 0, 128) &&
+             isValidOptionalList(data, 'chat', 500) &&
+             isValidOptionalList(data, 'customerTokens', 50);
+    }
+
+    function isValidCommunication(data) {
+      return data is map &&
+             isValidOptionalString(data, 'to', 0, 500) &&
+             isValidOptionalString(data, 'subject', 0, 500) &&
+             isValidOptionalString(data, 'body', 0, 100000);
+    }
+
+    // ===============================================================
+    // Default Deny
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Users Collection
+    // ===============================================================
+
+    match /users/{userId} {
+      allow get: if isAuthenticated() && (isAdmin() || isOwner(userId));
+      allow list: if isAdmin();
+      allow create: if isAuthenticated() &&
+                       isValidUser(request.resource.data) &&
+                       (
+                         isAdmin() ||
+                         (
+                           isSuperAdminUid() &&
+                           userId == 'lwOQ8j5MSIdOiyR0VZ1zEvfpx7A3' &&
+                           request.resource.data.role == 'superadmin' &&
+                           request.resource.data.uid == 'lwOQ8j5MSIdOiyR0VZ1zEvfpx7A3'
+                         )
+                       );
+      allow update: if isAuthenticated() &&
+                       isValidUser(request.resource.data) &&
+                       (
+                         isAdmin() ||
+                         (
+                           isOwner(userId) &&
+                           userDocExists() &&
+                           areImmutableFieldsUnchanged(['role', 'lpo_id', 'uid'])
+                         )
+                       );
+      allow delete: if isAdmin();
+    }
+
+    // ===============================================================
+    // LPO Collection & Subcollections (customers, notes, invoices, etc.)
+    // ===============================================================
+
+    match /lpo/{lpoId} {
+      allow read, delete: if canAccessLpo(lpoId);
+      allow create, update: if canAccessLpo(lpoId) && isValidLpoDoc(request.resource.data);
+
+      match /{subcollection=**} {
+        allow read, write: if canAccessLpo(lpoId);
+      }
+    }
+
+    // ===============================================================
+    // Jobs & Scheduled Jobs Collections
+    // ===============================================================
+
+    match /jobs/{jobId} {
+      allow read, delete: if isAuthenticated() &&
+                             userDocExists() &&
+                             (isAdmin() || resource.data.lpo_id == getUserData().lpo_id);
+      allow create: if isAuthenticated() &&
+                       userDocExists() &&
+                       isValidJobOrSchedule(request.resource.data) &&
+                       (isAdmin() || request.resource.data.lpo_id == getUserData().lpo_id);
+      allow update: if isAuthenticated() &&
+                       userDocExists() &&
+                       isValidJobOrSchedule(request.resource.data) &&
+                       (
+                         isAdmin() ||
+                         (
+                           resource.data.lpo_id == getUserData().lpo_id &&
+                           request.resource.data.lpo_id == resource.data.lpo_id
+                         )
+                       );
+    }
+
+    match /scheduled_jobs/{jobId} {
+      allow read, delete: if isAuthenticated() &&
+                             userDocExists() &&
+                             (isAdmin() || resource.data.lpo_id == getUserData().lpo_id);
+      allow create: if isAuthenticated() &&
+                       userDocExists() &&
+                       isValidJobOrSchedule(request.resource.data) &&
+                       (isAdmin() || request.resource.data.lpo_id == getUserData().lpo_id);
+      allow update: if isAuthenticated() &&
+                       userDocExists() &&
+                       isValidJobOrSchedule(request.resource.data) &&
+                       (
+                         isAdmin() ||
+                         (
+                           resource.data.lpo_id == getUserData().lpo_id &&
+                           request.resource.data.lpo_id == resource.data.lpo_id
+                         )
+                       );
+    }
+
+    // ===============================================================
+    // Requests Collection (Public single-doc get/update for /request/:id)
+    // ===============================================================
+
+    match /requests/{requestId} {
+      allow get: if true;
+      allow list: if isAuthenticated() &&
+                     userDocExists() &&
+                     (isAdmin() || resource.data.lpo_id == getUserData().lpo_id);
+      allow create: if isAuthenticated() &&
+                       userDocExists() &&
+                       isValidRequest(request.resource.data) &&
+                       (isAdmin() || request.resource.data.lpo_id == getUserData().lpo_id);
+      allow update: if isValidRequest(request.resource.data) &&
+                       (
+                         (
+                           isAuthenticated() &&
+                           userDocExists() &&
+                           (
+                             isAdmin() ||
+                             (
+                               resource.data.lpo_id == getUserData().lpo_id &&
+                               request.resource.data.lpo_id == resource.data.lpo_id
+                             )
+                           )
+                         ) ||
+                         (
+                           request.resource.data.lpo_id == resource.data.lpo_id &&
+                           areImmutableFieldsUnchanged(['lpo_id', 'netsuiteCustomerId'])
+                         )
+                       );
+      allow delete: if isAuthenticated() &&
+                       userDocExists() &&
+                       (isAdmin() || resource.data.lpo_id == getUserData().lpo_id);
+    }
+
+    // ===============================================================
+    // Communications Collection (Admin / Superadmin only)
+    // ===============================================================
+
+    match /communications/{commId} {
+      allow read, delete: if isAdmin();
+      allow create, update: if isAdmin() && isValidCommunication(request.resource.data);
+    }
+  }
+}

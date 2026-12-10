@@ -1,23 +1,15 @@
 import React, { useState, useEffect } from 'react';
 import { Mail, Phone, Lock, ArrowRight } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { 
-  signInWithEmailAndPassword 
-} from 'firebase/auth';
-import { 
-  collection, 
-  query, 
-  where, 
-  getDocs 
-} from 'firebase/firestore';
+import { signInWithEmailAndPassword } from 'firebase/auth';
 import { httpsCallable } from 'firebase/functions';
-import { auth, db, functions } from '../../firebase/config';
+import { auth, functions } from '../../firebase/config';
 import { useLpo } from '../../context/LpoContext';
 import LoadingScreen from '../../components/LoadingScreen';
 
 const SignIn: React.FC = () => {
   const navigate = useNavigate();
-  const { user } = useLpo();
+  const { user, userData, loading: authLoading } = useLpo();
   const [loginMethod, setLoginMethod] = useState<'email' | 'mobile'>('email');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -25,13 +17,13 @@ const SignIn: React.FC = () => {
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(false);
 
-  // Redirect if already logged in
+  // Redirect if already logged in with an active user profile
   useEffect(() => {
-    if (user) {
+    if (!authLoading && user && userData) {
       console.log("User already logged in, redirecting to dashboard...");
       navigate('/dashboard');
     }
-  }, [user, navigate]);
+  }, [authLoading, user, userData, navigate]);
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -44,19 +36,13 @@ const SignIn: React.FC = () => {
       let emailToUse = identifier;
 
       if (loginMethod === 'mobile') {
-        // Remove spaces and common formatting if any
         const cleanedMobile = identifier.replace(/\s+/g, '');
-        
-        // Query users collection for this mobile number
-        const usersRef = collection(db, 'users');
-        const q = query(usersRef, where('mobile', '==', cleanedMobile));
-        const querySnapshot = await getDocs(q);
-
-        if (querySnapshot.empty) {
-          throw new Error('No account found with this mobile number. Please check or sign in with email.');
-        }
-
-        emailToUse = querySnapshot.docs[0].data().email;
+        const resolveMobile = httpsCallable<{ mobile: string }, { email: string }>(
+          functions,
+          'resolveEmailByMobile'
+        );
+        const res = await resolveMobile({ mobile: cleanedMobile });
+        emailToUse = res.data.email;
       }
 
       await signInWithEmailAndPassword(auth, emailToUse, password);

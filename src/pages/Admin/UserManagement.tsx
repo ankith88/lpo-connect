@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 import DeleteLpoModal from '../../components/DeleteLpoModal';
 import type { LpoMetadata } from '../../context/LpoContext';
-import { collection, query, getDocs, doc, deleteDoc } from 'firebase/firestore';
+import { collection, query, getDocs } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { db, functions } from '../../firebase/config';
 import { useLpo } from '../../context/LpoContext';
@@ -291,11 +291,12 @@ const UserManagement: React.FC<UserManagementProps> = ({ initialTab = 'users' })
     if (!window.confirm(`Are you sure you want to remove access for ${email}?`)) return;
     
     try {
-      await deleteDoc(doc(db, 'users', uid));
+      const adminDeleteUser = httpsCallable(functions, 'adminDeleteUser');
+      await adminDeleteUser({ uid });
       setUsers(users.filter(u => u.uid !== uid));
-    } catch (err) {
+    } catch (err: any) {
       console.error("Error deleting user:", err);
-      alert("Failed to delete user.");
+      alert(`Failed to delete user: ${err?.message || 'Unknown error'}`);
     }
   };
 

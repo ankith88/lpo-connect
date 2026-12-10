@@ -867,9 +867,7 @@ export const sendEmailFromNetSuite = onRequest({
 
 // Logic: callNetSuite
 export const callNetSuite = onCall(async (request) => {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "The function must be called while authenticated.");
-  }
+  await validateActiveUser(request.auth);
 
   const { url } = request.data;
   if (!url) {
@@ -1250,9 +1248,7 @@ export const onNewTimeProposed = onDocumentUpdated({
 
 // Logic: updateJobStatus
 export const updateJobStatus = onCall(async (request) => {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "The function must be called while authenticated.");
-  }
+  await validateActiveUser(request.auth);
 
   const { jobId, collectionName, status, stops } = request.data;
 
@@ -1276,6 +1272,13 @@ export const updateJobStatus = onCall(async (request) => {
   if (!jobData) {
     throw new HttpsError("internal", "Job data is empty.");
   }
+
+  await assertLpoAccess(
+    db,
+    request.auth,
+    jobData.lpo_id,
+    "You do not have permission to update this job."
+  );
 
   const updatedData: any = {
     updatedAt: admin.firestore.FieldValue.serverTimestamp()
@@ -1432,10 +1435,7 @@ export const sendSupportEmail = onCall({
 }, async (request) => {
   console.log("[Support Email] Function triggered");
 
-  if (!request.auth) {
-    console.warn("[Support Email] Unauthenticated request");
-    throw new HttpsError("unauthenticated", "The function must be called while authenticated.");
-  }
+  await validateActiveUser(request.auth);
 
   const { message, subject, jobId, metadata } = request.data;
   console.log(`[Support Email] Data: jobId=${jobId}, subject=${subject}`);
@@ -1529,10 +1529,7 @@ export const sendTerritoryEscalation = onCall({
 }, async (request) => {
   console.log("[Territory Escalation] Function triggered");
 
-  if (!request.auth) {
-    console.warn("[Territory Escalation] Unauthenticated request");
-    throw new HttpsError("unauthenticated", "The function must be called while authenticated.");
-  }
+  await validateActiveUser(request.auth);
 
   const { companyData, serviceData, lpoId, lpoName } = request.data;
   console.log(`[Territory Escalation] Data for LPO: ${lpoId}`);
@@ -1541,6 +1538,13 @@ export const sendTerritoryEscalation = onCall({
     console.warn("[Territory Escalation] Missing required data");
     throw new HttpsError("invalid-argument", "Missing required data: companyData or lpoId.");
   }
+
+  await assertLpoAccess(
+    getDB(),
+    request.auth,
+    String(lpoId).trim(),
+    "You do not have permission to escalate for this LPO."
+  );
 
   try {
     const transporter = nodemailer.createTransport({
@@ -1656,10 +1660,7 @@ export const cancelJob = onCall({
 }, async (request) => {
   console.log("[Cancel Job] Function triggered");
 
-  if (!request.auth) {
-    console.warn("[Cancel Job] Unauthenticated request");
-    throw new HttpsError("unauthenticated", "The function must be called while authenticated.");
-  }
+  await validateActiveUser(request.auth);
 
   const { jobId, reason, notes, metadata } = request.data;
   console.log(`[Cancel Job] Data: jobId=${jobId}, reason=${reason}`);
@@ -1685,6 +1686,14 @@ export const cancelJob = onCall({
         throw new HttpsError("not-found", "Job not found in active jobs or schedules.");
       }
 
+      const schedData = schedSnap.data();
+      await assertLpoAccess(
+        db,
+        request.auth,
+        schedData?.lpo_id,
+        "You do not have permission to cancel this schedule."
+      );
+
       await schedRef.update({
         status: 'cancelled',
         cancellationReason: reason,
@@ -1693,6 +1702,14 @@ export const cancelJob = onCall({
         cancelledBy: request.auth.token.email
       });
     } else {
+      const jobData = jobSnap.data();
+      await assertLpoAccess(
+        db,
+        request.auth,
+        jobData?.lpo_id,
+        "You do not have permission to cancel this job."
+      );
+
       await jobRef.update({
         status: 'cancelled',
         cancellationReason: reason,
@@ -1780,6 +1797,7 @@ export const cancelJob = onCall({
     return { success: true };
   } catch (error: any) {
     console.error("Error in cancelJob:", error);
+    if (error instanceof HttpsError) throw error;
     throw new HttpsError("internal", error.message);
   }
 });
@@ -1788,24 +1806,86 @@ export const cancelJob = onCall({
 const SUPER_ADMIN_ID = "lwOQ8j5MSIdOiyR0VZ1zEvfpx7A3";
 
 /**
- * Validates if the calling user is a superadmin.
+ * Validates that the caller is authenticated and has an active users/{uid} document.
  */
-const validateSuperAdmin = async (auth: any) => {
+const validateActiveUser = async (auth: any) => {
   if (!auth) {
     throw new HttpsError("unauthenticated", "Authentication required.");
   }
 
-  if (auth.uid === SUPER_ADMIN_ID) return true;
-
   const db = getDB();
   const userDoc = await db.collection("users").doc(auth.uid).get();
-  const userData = userDoc.data();
-
-  if (userData?.role !== "superadmin") {
-    throw new HttpsError("permission-denied", "Only superadmins can perform this action.");
+  if (!userDoc.exists) {
+    if (auth.uid === SUPER_ADMIN_ID) {
+      return { uid: auth.uid, role: "superadmin", lpo_id: "" };
+    }
+    throw new HttpsError("permission-denied", "User account is no longer active.");
   }
 
-  return true;
+  const userData = userDoc.data() || {};
+  if (userData.disabled === true || userData.status === "inactive" || userData.status === "disabled") {
+    throw new HttpsError("permission-denied", "User account is inactive.");
+  }
+
+  return userData;
+};
+
+/**
+ * Validates if the calling user is an admin or superadmin with an active users/{uid} doc.
+ */
+const validateAdmin = async (auth: any) => {
+  const userData = await validateActiveUser(auth);
+
+  if (
+    auth.uid === SUPER_ADMIN_ID ||
+    userData?.role === "admin" ||
+    userData?.role === "superadmin"
+  ) {
+    return userData;
+  }
+
+  throw new HttpsError("permission-denied", "Only admins can perform this action.");
+};
+
+/**
+ * Validates if the calling user is a superadmin with an active users/{uid} doc.
+ */
+const validateSuperAdmin = async (auth: any) => {
+  const userData = await validateActiveUser(auth);
+
+  if (auth.uid === SUPER_ADMIN_ID || userData?.role === "superadmin") {
+    return userData;
+  }
+
+  throw new HttpsError("permission-denied", "Only superadmins can perform this action.");
+};
+
+/**
+ * Loads users/{request.auth.uid} and requires admin/superadmin or userData.lpo_id === targetLpoId.
+ */
+const assertLpoAccess = async (
+  db: FirebaseFirestore.Firestore,
+  auth: { uid: string } | undefined,
+  targetLpoId: string | undefined,
+  permissionDeniedMessage = "You do not have permission to access this LPO resource."
+) => {
+  if (!auth) {
+    throw new HttpsError("unauthenticated", "The function must be called while authenticated.");
+  }
+
+  if (auth.uid === SUPER_ADMIN_ID) return;
+
+  const userDoc = await db.collection("users").doc(auth.uid).get();
+  const userData = userDoc.data();
+  const isAdminOrSuper =
+    userData?.role === "admin" || userData?.role === "superadmin";
+  const isSameLpo = Boolean(
+    userData?.lpo_id && targetLpoId && userData.lpo_id === targetLpoId
+  );
+
+  if (!isAdminOrSuper && !isSameLpo) {
+    throw new HttpsError("permission-denied", permissionDeniedMessage);
+  }
 };
 
 // Logic: adminCreateUser
@@ -1947,6 +2027,48 @@ export const adminResetPassword = onCall(async (request) => {
   } catch (error: any) {
     console.error("[Admin Reset Password Error]:", error);
     throw new HttpsError("internal", error.message || "Failed to reset password.");
+  }
+});
+
+// Logic: adminDeleteUser
+export const adminDeleteUser = onCall(async (request) => {
+  await validateAdmin(request.auth);
+
+  const { uid } = request.data || {};
+
+  if (!uid || typeof uid !== "string") {
+    throw new HttpsError("invalid-argument", "Missing required field: uid.");
+  }
+
+  if (uid === request.auth?.uid) {
+    throw new HttpsError("failed-precondition", "You cannot delete your own account.");
+  }
+
+  if (uid === SUPER_ADMIN_ID) {
+    throw new HttpsError("permission-denied", "Cannot delete the superadmin account.");
+  }
+
+  try {
+    console.log(`[Admin] Deleting user UID: ${uid}`);
+
+    try {
+      await admin.auth().revokeRefreshTokens(uid);
+      await admin.auth().deleteUser(uid);
+    } catch (authError: any) {
+      if (authError?.code !== "auth/user-not-found") {
+        throw authError;
+      }
+      console.warn(`[Admin] Auth user ${uid} not found; deleting Firestore user doc only.`);
+    }
+
+    const db = getDB();
+    await db.collection("users").doc(uid).delete();
+
+    return { success: true };
+  } catch (error: any) {
+    console.error("[Admin Delete User Error]:", error);
+    if (error instanceof HttpsError) throw error;
+    throw new HttpsError("internal", error.message || "Failed to delete user.");
   }
 });
 
@@ -2220,7 +2342,7 @@ export const syncRecentEmails = onCall({
 export const respondToCommunication = onCall({
   secrets: [gmailAppPassword],
 }, async (request) => {
-  if (!request.auth) throw new HttpsError("unauthenticated", "Auth required.");
+  await validateActiveUser(request.auth);
 
   const { to, subject, body, metadata, threadId } = request.data;
   if (!to || !subject || !body) {
@@ -2278,7 +2400,7 @@ export const respondToCommunication = onCall({
 export const summarizeCommunication = onCall({
   secrets: [geminiApiKey],
 }, async (request) => {
-  if (!request.auth) throw new HttpsError("unauthenticated", "Auth required.");
+  await validateActiveUser(request.auth);
 
   const { communicationId, text } = request.data;
   if (!text) throw new HttpsError("invalid-argument", "Text required.");
@@ -2313,6 +2435,7 @@ export const summarizeCommunication = onCall({
 
 // Logic: setupGmailWatch (Utility - Now disabled as we use Polling)
 export const setupGmailWatch = onCall(async (request) => {
+  await validateActiveUser(request.auth);
   return { success: true, message: "Polling is active. No manual watch setup required." };
 });
 
@@ -2898,9 +3021,7 @@ export const sendDailyPerformanceReport = onSchedule({
 export const sendScheduleNotification = onCall({
   secrets: [gmailAppPassword],
 }, async (request) => {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "The function must be called while authenticated.");
-  }
+  await validateActiveUser(request.auth);
 
   const { type, scheduleId, date, newFrequency } = request.data;
   if (!type || !scheduleId) {
@@ -2917,6 +3038,13 @@ export const sendScheduleNotification = onCall({
 
   const scheduleData = scheduleDoc.data();
   const lpoId = scheduleData?.lpo_id ? String(scheduleData.lpo_id).trim() : "";
+
+  await assertLpoAccess(
+    db,
+    request.auth,
+    lpoId,
+    "You do not have permission to send notifications for this schedule."
+  );
   // Fallback chain for customer ID
   const rawCustomerId = scheduleData?.customerId || scheduleData?.customer?.id || scheduleData?.netsuiteCustomerId || scheduleData?.customer?.netsuiteId;
   const customerId = rawCustomerId !== undefined && rawCustomerId !== null ? String(rawCustomerId).trim() : "";
@@ -3590,6 +3718,8 @@ export const createCustomerViaCrm = onCall(
     timeoutSeconds: 120,
   },
   async (request) => {
+    await validateActiveUser(request.auth);
+
     const data = request.data || {};
     const lpoId = String(data.lpoId || data.lpo_id || "").trim();
     const customer = data.customer || {};
@@ -3604,6 +3734,12 @@ export const createCustomerViaCrm = onCall(
     }
 
     const db = getDB();
+    await assertLpoAccess(
+      db,
+      request.auth,
+      lpoId,
+      "You do not have permission to create customers for this LPO."
+    );
     const crmDb = getCrmDB();
 
     // Fetch parent LPO document from lpoconnect for service rates & metadata
@@ -4051,4 +4187,99 @@ export const createCustomerViaCrm = onCall(
     };
   }
 );
+
+/**
+ * Publicly resolves the franchisee list for a request page (/request/:id)
+ * without exposing the lpo/{lpoId}/customers collection to unauthenticated clients.
+ */
+export const getPublicRequestFranchisees = onCall(
+  { cors: true },
+  async (request) => {
+    const requestId = request.data?.requestId;
+    if (!requestId || typeof requestId !== "string") {
+      throw new HttpsError("invalid-argument", "requestId is required.");
+    }
+
+    const db = getDB();
+    const reqSnap = await db.collection("requests").doc(requestId).get();
+    if (!reqSnap.exists) {
+      return { franchisees: [] };
+    }
+
+    const reqData = reqSnap.data() || {};
+    const lpoId = reqData.lpo_id;
+    const customerId = reqData.netsuiteCustomerId;
+    if (!lpoId || !customerId) {
+      return { franchisees: [] };
+    }
+
+    const custSnap = await db
+      .collection(`lpo/${lpoId}/customers`)
+      .where("customerInternalId", "==", customerId)
+      .limit(1)
+      .get();
+
+    if (custSnap.empty) {
+      return { franchisees: [] };
+    }
+
+    const data = custSnap.docs[0].data() || {};
+    const ids = String(data.franchisee || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const names = String(data.franchiseeText || "")
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    const franchisees = ids.map((id, index) => ({
+      id,
+      name: names[index] || id,
+    }));
+
+    return { franchisees };
+  }
+);
+
+/**
+ * Resolves a user's sign-in email from their mobile number without exposing
+ * the users collection to unauthenticated clients.
+ */
+export const resolveEmailByMobile = onCall(
+  { cors: true },
+  async (request) => {
+    const rawMobile = request.data?.mobile;
+    if (!rawMobile || typeof rawMobile !== "string") {
+      throw new HttpsError("invalid-argument", "mobile is required.");
+    }
+
+    const cleanedMobile = rawMobile.replace(/\s+/g, "");
+    if (!cleanedMobile) {
+      throw new HttpsError("invalid-argument", "mobile is required.");
+    }
+
+    const db = getDB();
+    const snap = await db
+      .collection("users")
+      .where("mobile", "==", cleanedMobile)
+      .limit(1)
+      .get();
+
+    if (snap.empty) {
+      throw new HttpsError(
+        "not-found",
+        "No account found with this mobile number. Please check or sign in with email."
+      );
+    }
+
+    const email = snap.docs[0].data()?.email;
+    if (!email) {
+      throw new HttpsError("not-found", "No email associated with this account.");
+    }
+
+    return { email };
+  }
+);
+
 
