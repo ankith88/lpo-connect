@@ -45,6 +45,15 @@ const Schedules: React.FC = () => {
   );
   const [billingFilter, setBillingFilter] = useState<string[]>(['all']);
   const [currentMonth, setCurrentMonth] = useState(new Date());
+  const [isConfirmingStop, setIsConfirmingStop] = useState(false);
+  const [stopNotes, setStopNotes] = useState('');
+  const [isStoppingSeries, setIsStoppingSeries] = useState(false);
+
+  useEffect(() => {
+    setIsConfirmingStop(false);
+    setStopNotes('');
+    setIsStoppingSeries(false);
+  }, [selectedSchedule?.id]);
 
   useEffect(() => {
     const fetchSchedules = async () => {
@@ -158,26 +167,37 @@ const Schedules: React.FC = () => {
   };
 
   const handleStopSeries = async (jobId: string) => {
-    if (!window.confirm("Are you sure you want to stop this recurring schedule? This will prevent all future visits.")) return;
+    const trimmedNotes = stopNotes.trim();
+    setIsStoppingSeries(true);
     try {
       await updateDoc(doc(db, 'scheduled_jobs', jobId), {
         recurrenceStatus: 'stopped',
         stoppedAt: new Date().toISOString(),
         stoppedByUserId: userData?.uid || user?.uid || 'unknown',
-        stoppedByUserName: userData?.first_name || 'System/Operator'
+        stoppedByUserName: userData?.first_name || 'System/Operator',
+        ...(trimmedNotes ? { stoppedNotes: trimmedNotes } : {})
       });
-      setSchedules(schedules.map(s => s.id === jobId ? { ...s, recurrenceStatus: 'stopped' } : s));
+      setSchedules(schedules.map(s => s.id === jobId ? {
+        ...s,
+        recurrenceStatus: 'stopped',
+        ...(trimmedNotes ? { stoppedNotes: trimmedNotes } : {})
+      } : s));
       setSelectedSchedule(null);
+      setIsConfirmingStop(false);
+      setStopNotes('');
 
       // Trigger Notification
       const sendNotification = httpsCallable(functions, 'sendScheduleNotification');
       sendNotification({
         type: 'stop',
-        scheduleId: jobId
+        scheduleId: jobId,
+        ...(trimmedNotes ? { notes: trimmedNotes } : {})
       }).catch(err => console.error("Notification failed:", err));
 
     } catch (e) {
       console.error("Error stopping series:", e);
+    } finally {
+      setIsStoppingSeries(false);
     }
   };
 
@@ -600,9 +620,50 @@ const Schedules: React.FC = () => {
               </div>
 
               <div className="modal-danger-zone">
-                <button className="btn-danger-outline" onClick={() => handleStopSeries(selectedSchedule.id)}>
-                   <Trash2 size={16} /> STOP ALL FUTURE VISITS
-                </button>
+                {!isConfirmingStop ? (
+                  <button className="btn-danger-outline" onClick={() => setIsConfirmingStop(true)}>
+                     <Trash2 size={16} /> STOP ALL FUTURE VISITS
+                  </button>
+                ) : (
+                  <div className="stop-confirm-box fade-in">
+                    <p className="stop-confirm-text">
+                      Are you sure you want to stop this recurring schedule? This will prevent all future visits.
+                    </p>
+                    <label className="m-label" htmlFor="stop-series-notes">
+                      Notes / Reason (Optional)
+                    </label>
+                    <textarea
+                      id="stop-series-notes"
+                      className="stop-notes-textarea"
+                      rows={3}
+                      value={stopNotes}
+                      onChange={(e) => setStopNotes(e.target.value)}
+                      placeholder="Add any notes for the franchisee & dispatch team (included in the notification email)..."
+                      disabled={isStoppingSeries}
+                    />
+                    <div className="stop-confirm-actions">
+                      <button
+                        type="button"
+                        className="btn-cancel-stop"
+                        onClick={() => {
+                          setIsConfirmingStop(false);
+                          setStopNotes('');
+                        }}
+                        disabled={isStoppingSeries}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-confirm-stop"
+                        onClick={() => handleStopSeries(selectedSchedule.id)}
+                        disabled={isStoppingSeries}
+                      >
+                        {isStoppingSeries ? 'Stopping...' : 'Confirm Stop'}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -921,6 +982,14 @@ const Schedules: React.FC = () => {
         .modal-danger-zone { border-top: 1px solid var(--cream-warm); padding-top: 24px; margin-top: 10px; }
         .btn-danger-outline { width: 100%; padding: 14px; border-radius: 14px; border: 1px solid var(--danger); color: var(--danger); background: transparent; font-weight: 800; display: flex; align-items: center; justify-content: center; gap: 10px; cursor: pointer; transition: all 0.2s; }
         .btn-danger-outline:hover { background: var(--cream-warm); }
+        .stop-confirm-box { background: var(--paper); border: 1px solid var(--danger); border-radius: 16px; padding: 16px; }
+        .stop-confirm-text { font-size: 0.85rem; font-weight: 700; color: var(--ink); margin: 0 0 12px 0; line-height: 1.4; }
+        .stop-notes-textarea { width: 100%; box-sizing: border-box; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--cream-warm); background: white; font-family: inherit; font-size: 0.85rem; color: var(--ink); resize: vertical; margin-bottom: 12px; }
+        .stop-notes-textarea:focus { outline: none; border-color: var(--ink); }
+        .stop-confirm-actions { display: flex; gap: 10px; justify-content: flex-end; }
+        .btn-cancel-stop { padding: 10px 16px; border-radius: 12px; border: 1px solid var(--cream-warm); background: white; color: var(--ink-soft); font-weight: 700; font-size: 0.8rem; cursor: pointer; }
+        .btn-confirm-stop { padding: 10px 18px; border-radius: 12px; border: none; background: var(--danger); color: white; font-weight: 800; font-size: 0.8rem; cursor: pointer; }
+        .btn-confirm-stop:disabled, .btn-cancel-stop:disabled { opacity: 0.6; cursor: not-allowed; }
 
         .fade-in { animation: fadeIn 0.3s ease-out; }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }

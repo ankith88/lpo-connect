@@ -160,7 +160,8 @@ const CustomerHub: React.FC = () => {
 
     if (!jobTypeFilter.includes('all')) {
       const jt = (c.jobtype || c.jobType || '').toLowerCase();
-      if (!jobTypeFilter.includes(jt)) return false;
+      const normalizedJt = jt === 'one-off' ? 'adhoc' : jt;
+      if (!jobTypeFilter.includes(jt) && !jobTypeFilter.includes(normalizedJt)) return false;
     }
 
     if (!statusFilter.includes('all')) {
@@ -256,8 +257,8 @@ const CustomerHub: React.FC = () => {
                 onChange={(val) => setJobTypeFilter(val)}
                 options={[
                   { value: 'all', label: 'All Job Types', icon: <Rocket size={14} /> },
-                  { value: 'one-off', label: 'One-off' },
-                  { value: 'scheduled', label: 'Recurring' }
+                  { value: 'adhoc', label: 'Adhoc / One-off' },
+                  { value: 'scheduled', label: 'Scheduled' }
                 ]}
                 className="hub-filter-custom"
                 multiple={true}
@@ -346,7 +347,7 @@ const CustomerHub: React.FC = () => {
                                      setEditingCustomer(customer);
                                      setIsEditModalOpen(true);
                                    }}
-                                   title="Edit Contact Details"
+                                   title="Edit Customer Details"
                                  >
                                     <Edit2 size={14} />
                                  </button>

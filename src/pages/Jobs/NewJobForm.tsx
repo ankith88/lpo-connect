@@ -40,6 +40,7 @@ interface JobData {
     email: string;
     phone: string;
     address: string;
+    address2?: string;
     suburb: string;
     state: string;
     postcode: string;
@@ -103,6 +104,7 @@ const NewJobForm: React.FC = () => {
       email: '',
       phone: '',
       address: '',
+      address2: '',
       suburb: '',
       state: '',
       postcode: '',
@@ -258,6 +260,7 @@ const NewJobForm: React.FC = () => {
         email: c.customerEmail || c.email || '',
         phone: c.customerPhone || c.phone || '',
         address: c.address1 || c.address?.street || '',
+        address2: c.address2 || c.address?.addr2 || c.address?.address2 || '',
         suburb: c.city || c.address?.suburb || '',
         state: c.state || c.address?.state || '',
         postcode: c.zip || c.address?.postcode || '',
@@ -272,10 +275,16 @@ const NewJobForm: React.FC = () => {
       serviceRate: defaultRate
     });
     setIsExistingCustomer(true);
+    const rawJobType = (c.jobtype || c.jobType || '').toLowerCase();
     setFormData(prev => ({
       ...prev,
       billing: (c.billing || prev.billing) as BillingOption,
-      jobType: (c.jobtype || c.jobType || prev.jobType) as 'one-off' | 'scheduled'
+      jobType:
+        rawJobType === 'scheduled'
+          ? 'scheduled'
+          : rawJobType === 'one-off' || rawJobType === 'adhoc'
+            ? 'one-off'
+            : prev.jobType
     }));
     setCustomerStatus(c.status || "Active");
     setSearchResults([]);
@@ -541,6 +550,7 @@ const NewJobForm: React.FC = () => {
       fields: ['address_components', 'geometry']
     }, (place, status) => {
       if (status === google.maps.places.PlacesServiceStatus.OK && place) {
+        let subpremise = '';
         let streetNumber = '';
         let route = '';
         let suburb = '';
@@ -549,6 +559,7 @@ const NewJobForm: React.FC = () => {
 
         place.address_components?.forEach(component => {
           const types = component.types;
+          if (types.includes('subpremise')) subpremise = component.long_name;
           if (types.includes('street_number')) streetNumber = component.long_name;
           if (types.includes('route')) route = component.long_name;
           if (types.includes('locality')) suburb = component.long_name;
@@ -568,6 +579,7 @@ const NewJobForm: React.FC = () => {
           customer: {
             ...prev.customer,
             address: fullStreet,
+            address2: subpremise || prev.customer.address2 || '',
             suburb: suburb,
             state: state,
             postcode: postcode,
@@ -585,6 +597,7 @@ const NewJobForm: React.FC = () => {
     const customerLoc = {
       name: data.customer.company,
       address: data.customer.address,
+      address2: data.customer.address2 || '',
       suburb: data.customer.suburb,
       state: data.customer.state,
       postcode: data.customer.postcode,
@@ -603,19 +616,19 @@ const NewJobForm: React.FC = () => {
 
     if (data.service === 'site-to-lpo') {
       stops.push(
-        { type: 'pickup', label: 'Pickup Site', locationName: customerLoc.name, address: customerLoc.address, suburb: customerLoc.suburb, state: customerLoc.state, postcode: customerLoc.postcode, lat: customerLoc.lat, lng: customerLoc.lng, sequence: 1, status: 'pending', appJobId: null },
+        { type: 'pickup', label: 'Pickup Site', locationName: customerLoc.name, address: customerLoc.address, address2: customerLoc.address2, suburb: customerLoc.suburb, state: customerLoc.state, postcode: customerLoc.postcode, lat: customerLoc.lat, lng: customerLoc.lng, sequence: 1, status: 'pending', appJobId: null },
         { type: 'delivery', label: 'Delivery LPO', locationName: lpoLoc.name, address: lpoLoc.address, suburb: lpoLoc.suburb, state: lpoLoc.state, postcode: lpoLoc.postcode, lat: lpoLoc.lat, lng: lpoLoc.lng, sequence: 2, status: 'pending', appJobId: null }
       );
     } else if (data.service === 'lpo-to-site') {
       stops.push(
         { type: 'pickup', label: 'Pickup LPO', locationName: lpoLoc.name, address: lpoLoc.address, suburb: lpoLoc.suburb, state: lpoLoc.state, postcode: lpoLoc.postcode, lat: lpoLoc.lat, lng: lpoLoc.lng, sequence: 1, status: 'pending', appJobId: null },
-        { type: 'delivery', label: 'Delivery Site', locationName: customerLoc.name, address: customerLoc.address, suburb: customerLoc.suburb, state: customerLoc.state, postcode: customerLoc.postcode, lat: customerLoc.lat, lng: customerLoc.lng, sequence: 2, status: 'pending', appJobId: null }
+        { type: 'delivery', label: 'Delivery Site', locationName: customerLoc.name, address: customerLoc.address, address2: customerLoc.address2, suburb: customerLoc.suburb, state: customerLoc.state, postcode: customerLoc.postcode, lat: customerLoc.lat, lng: customerLoc.lng, sequence: 2, status: 'pending', appJobId: null }
       );
     } else if (data.service === 'round-trip') {
       stops.push(
         { type: 'pickup', label: 'Pickup LPO', locationName: lpoLoc.name, address: lpoLoc.address, suburb: lpoLoc.suburb, state: lpoLoc.state, postcode: lpoLoc.postcode, lat: lpoLoc.lat, lng: lpoLoc.lng, sequence: 1, status: 'pending', appJobId: null },
-        { type: 'delivery', label: 'Delivery Site', locationName: customerLoc.name, address: customerLoc.address, suburb: customerLoc.suburb, state: customerLoc.state, postcode: customerLoc.postcode, lat: customerLoc.lat, lng: customerLoc.lng, sequence: 2, status: 'pending', appJobId: null },
-        { type: 'pickup', label: 'Pickup Site', locationName: customerLoc.name, address: customerLoc.address, suburb: customerLoc.suburb, state: customerLoc.state, postcode: customerLoc.postcode, lat: customerLoc.lat, lng: customerLoc.lng, sequence: 3, status: 'pending', appJobId: null },
+        { type: 'delivery', label: 'Delivery Site', locationName: customerLoc.name, address: customerLoc.address, address2: customerLoc.address2, suburb: customerLoc.suburb, state: customerLoc.state, postcode: customerLoc.postcode, lat: customerLoc.lat, lng: customerLoc.lng, sequence: 2, status: 'pending', appJobId: null },
+        { type: 'pickup', label: 'Pickup Site', locationName: customerLoc.name, address: customerLoc.address, address2: customerLoc.address2, suburb: customerLoc.suburb, state: customerLoc.state, postcode: customerLoc.postcode, lat: customerLoc.lat, lng: customerLoc.lng, sequence: 3, status: 'pending', appJobId: null },
         { type: 'delivery', label: 'Delivery LPO', locationName: lpoLoc.name, address: lpoLoc.address, suburb: lpoLoc.suburb, state: lpoLoc.state, postcode: lpoLoc.postcode, lat: lpoLoc.lat, lng: lpoLoc.lng, sequence: 4, status: 'pending', appJobId: null }
       );
     }
@@ -724,6 +737,7 @@ const NewJobForm: React.FC = () => {
             email: formData.customer.email,
             phone: formData.customer.phone,
             address: formData.customer.address,
+            address2: formData.customer.address2 || "",
             street: formData.customer.address,
             suburb: formData.customer.suburb,
             state: formData.customer.state,
@@ -899,7 +913,8 @@ const NewJobForm: React.FC = () => {
       const SECOND_NETSUITE_API = "https://1048144.extforms.netsuite.com/app/site/hosting/scriptlet.nl?script=2528&deploy=1&compid=1048144&ns-at=AAEJ7tMQM_E8dKF2qjDMy9ESy5q883g7xrb8uKwfgGOku62wheU";
       try {
         const customer_id = nsResult.customerInternalId || formData.customer.netsuiteId || "";
-        const confirmResponse = await fetch(`${SECOND_NETSUITE_API}&request_id=${finalRequestId}&lpo_id=${lpo.id}&customer_id=${customer_id}`);
+        const address2Param = effectiveFormData.customer.address2 ? `&address2=${encodeURIComponent(effectiveFormData.customer.address2)}` : "";
+        const confirmResponse = await fetch(`${SECOND_NETSUITE_API}&request_id=${finalRequestId}&lpo_id=${lpo.id}&customer_id=${customer_id}${address2Param}`);
         const confirmResult = await confirmResponse.json();
         if (confirmResult.success && confirmResult.message) {
           setNetsuiteMessage(confirmResult.message);
@@ -1284,6 +1299,16 @@ const NewJobForm: React.FC = () => {
                           ))}
                         </div>
                       )}
+                    </div>
+
+                    <div className="input-pill full">
+                      <Building2 size={18} />
+                      <input 
+                        type="text" 
+                        placeholder="Unit / Level / Suite (Optional)"
+                        value={formData.customer.address2 || ''}
+                        onChange={(e) => setFormData({...formData, customer: {...formData.customer, address2: e.target.value}})}
+                      />
                     </div>
 
                     <div className="input-pill read-only">

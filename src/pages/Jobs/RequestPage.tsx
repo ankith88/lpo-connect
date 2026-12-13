@@ -705,7 +705,8 @@ const RequestPage: React.FC = () => {
           preferred_time: request.preferredTime || "",
           service_name: request.service || "null",
           service_internal_id: currentServiceInternalId || "null",
-          date: request.date || "null"
+          date: request.date || "null",
+          address2: request.customer?.address2 || ""
         });
 
         try {

@@ -208,6 +208,7 @@ export const onJobRequestCreated = onDocumentCreated({
               company_name: cleanCompanyName || updatedCustomer.company,
               street: data.customer?.address || lpoDetails.address1 || "",
               address1: data.customer?.address || lpoDetails.address1 || "",
+              address2: data.customer?.address2 || lpoDetails.address2 || "",
               franchisee: syncJson.franchisee || lpoDetails.franchisee || "",
               franchiseeText: syncJson.franchiseeText || lpoDetails.franchiseeText || "",
               services: syncJson.services || lpoDetails.services || [],
@@ -3023,7 +3024,8 @@ export const sendScheduleNotification = onCall({
 }, async (request) => {
   await validateActiveUser(request.auth);
 
-  const { type, scheduleId, date, newFrequency } = request.data;
+  const { type, scheduleId, date, newFrequency, notes } = request.data;
+  const trimmedNotes = typeof notes === "string" ? notes.trim() : "";
   if (!type || !scheduleId) {
     throw new HttpsError("invalid-argument", "Type and scheduleId are required.");
   }
@@ -3160,6 +3162,18 @@ export const sendScheduleNotification = onCall({
       throw new HttpsError("invalid-argument", "Invalid notification type.");
   }
 
+  const escapeHtml = (value: string) =>
+    value
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+
+  const formattedNotesHtml = trimmedNotes
+    ? `<p style="margin: 10px 0 0 0;"><strong>Notes:</strong><br />${escapeHtml(trimmedNotes).replace(/\r?\n/g, "<br />")}</p>`
+    : "";
+
   const html = `
     <div style="font-family: sans-serif; line-height: 1.6; color: #333; max-width: 600px; border: 1px solid #f0f0f0; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 15px rgba(0,0,0,0.05);">
       <div style="background-color: #095c7b; padding: 30px; text-align: center;">
@@ -3172,6 +3186,7 @@ export const sendScheduleNotification = onCall({
         <div style="background: #f8fafb; padding: 20px; border-radius: 8px; border-left: 4px solid #EAF044; margin: 25px 0;">
           <p style="margin: 0; font-weight: 500;">${lpoName} has <strong>${actionText}</strong>.</p>
           ${date ? `<p style="margin: 10px 0 0 0;"><strong>Affected Date:</strong> ${date}</p>` : ''}
+          ${formattedNotesHtml}
         </div>
 
         <p style="font-size: 14px; color: #666; margin-top: 30px;">If you have any questions, please contact the LPO dispatch team.</p>
@@ -3188,7 +3203,8 @@ export const sendScheduleNotification = onCall({
     customerId,
     scheduleId,
     type: `schedule_${type}`,
-    companyName
+    companyName,
+    ...(trimmedNotes ? { notes: trimmedNotes } : {}),
   };
 
   const taggedHtml = injectMetadataTag(html, metadata);
@@ -3623,6 +3639,7 @@ async function callNetSuite2527ForSubCustomer(paramsInput: {
     email: String(paramsInput.customer.email || "").trim(),
     phone: String(paramsInput.customer.phone || "").trim(),
     address: String(paramsInput.customer.address || "").trim(),
+    address2: String(paramsInput.customer.address2 || "").trim(),
     street: String(paramsInput.customer.address || "").trim(),
     suburb: String(paramsInput.customer.suburb || "").trim(),
     state: String(paramsInput.customer.state || "").trim(),
@@ -3935,6 +3952,7 @@ export const createCustomerViaCrm = onCall(
         customer.email,
         customer.phone,
         customer.address,
+        customer.address2,
         customer.suburb,
         customer.state,
         customer.postcode,
@@ -4009,6 +4027,7 @@ export const createCustomerViaCrm = onCall(
         contacts: [primaryContactItem],
         contactCount: 1,
         address1: customer.address || "",
+        address2: customer.address2 || "",
         street: customer.address || "",
         city: customer.suburb || "",
         suburb: customer.suburb || "",
@@ -4020,6 +4039,7 @@ export const createCustomerViaCrm = onCall(
         longitude: customer.coordinates?.lng ?? null,
         address: {
           addr1: customer.address || "",
+          addr2: customer.address2 || "",
           street: customer.address || "",
           city: customer.suburb || "",
           state: customer.state || "",
@@ -4030,6 +4050,7 @@ export const createCustomerViaCrm = onCall(
         },
         shippingAddress: {
           addr1: customer.address || "",
+          addr2: customer.address2 || "",
           street: customer.address || "",
           city: customer.suburb || "",
           state: customer.state || "",
@@ -4040,6 +4061,7 @@ export const createCustomerViaCrm = onCall(
         },
         billingAddress: {
           addr1: customer.address || "",
+          addr2: customer.address2 || "",
           street: customer.address || "",
           city: customer.suburb || "",
           state: customer.state || "",
@@ -4140,6 +4162,7 @@ export const createCustomerViaCrm = onCall(
       customerPhone: customer.phone || "",
       phone: customer.phone || "",
       address1: customer.address || "",
+      address2: customer.address2 || "",
       street: customer.address || "",
       city: customer.suburb || "",
       suburb: customer.suburb || "",

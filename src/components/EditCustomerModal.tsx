@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Save, User, Mail, Phone, MapPin, Building2, RefreshCw, ChevronRight } from 'lucide-react';
+import { X, Save, User, Mail, Phone, MapPin, Building2, RefreshCw, ChevronRight, Rocket } from 'lucide-react';
 import { useJsApiLoader } from '@react-google-maps/api';
 import { doc, updateDoc } from 'firebase/firestore';
 import { db, googleMapsApiKey } from '../firebase/config';
@@ -26,7 +26,8 @@ const EditCustomerModal: React.FC<EditCustomerModalProps> = ({
     address1: '',
     city: '',
     state: '',
-    postcode: ''
+    postcode: '',
+    jobType: ''
   });
   const [isSaving, setIsSaving] = useState(false);
 
@@ -109,6 +110,14 @@ const EditCustomerModal: React.FC<EditCustomerModalProps> = ({
 
   useEffect(() => {
     if (customer) {
+      const rawJobType = (customer.jobtype || customer.jobType || '').toLowerCase();
+      const normalizedJobType =
+        rawJobType === 'scheduled'
+          ? 'scheduled'
+          : rawJobType === 'adhoc' || rawJobType === 'one-off'
+            ? 'adhoc'
+            : '';
+
       setFormData({
         companyName: customer.companyName || customer.company_name || '',
         firstName: customer.firstName || customer.first_name || '',
@@ -118,7 +127,8 @@ const EditCustomerModal: React.FC<EditCustomerModalProps> = ({
         address1: customer.address1 || customer.address?.street || '',
         city: customer.city || customer.address?.suburb || '',
         state: customer.state || customer.address?.state || '',
-        postcode: customer.postcode || customer.zip || customer.address?.postcode || ''
+        postcode: customer.postcode || customer.zip || customer.address?.postcode || '',
+        jobType: normalizedJobType
       });
     }
   }, [customer]);
@@ -145,7 +155,8 @@ const EditCustomerModal: React.FC<EditCustomerModalProps> = ({
         city: formData.city,
         state: formData.state,
         postcode: formData.postcode,
-        zip: formData.postcode
+        zip: formData.postcode,
+        ...(formData.jobType ? { jobType: formData.jobType, jobtype: formData.jobType } : {})
       };
 
       await updateDoc(customerRef, updates);
@@ -318,6 +329,28 @@ const EditCustomerModal: React.FC<EditCustomerModalProps> = ({
                 />
               </div>
             </div>
+
+            <div className="form-group full-width">
+              <label>Job Type</label>
+              <div className="job-type-toggle">
+                <button
+                  type="button"
+                  className={`job-type-btn ${formData.jobType === 'adhoc' ? 'active' : ''}`}
+                  onClick={() => setFormData({ ...formData, jobType: 'adhoc' })}
+                >
+                  <Rocket size={15} />
+                  <span>Adhoc</span>
+                </button>
+                <button
+                  type="button"
+                  className={`job-type-btn ${formData.jobType === 'scheduled' ? 'active' : ''}`}
+                  onClick={() => setFormData({ ...formData, jobType: 'scheduled' })}
+                >
+                  <RefreshCw size={15} />
+                  <span>Scheduled</span>
+                </button>
+              </div>
+            </div>
           </div>
 
           <div className="modal-actions">
@@ -452,6 +485,37 @@ const EditCustomerModal: React.FC<EditCustomerModalProps> = ({
 
         .spin { animation: spin 1s linear infinite; }
         @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+        .job-type-toggle {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 10px;
+        }
+        .job-type-btn {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 8px;
+          padding: 11px 14px;
+          border-radius: 12px;
+          border: 1px solid rgba(0,0,0,0.08);
+          background: rgba(0,0,0,0.03);
+          color: var(--ink-soft);
+          font-size: 0.9rem;
+          font-weight: 700;
+          cursor: pointer;
+          transition: all 0.2s;
+        }
+        .job-type-btn:hover {
+          background: rgba(0,0,0,0.06);
+          color: var(--ink);
+        }
+        .job-type-btn.active {
+          background: var(--ink);
+          color: white;
+          border-color: var(--ink);
+          box-shadow: 0 4px 12px rgba(26, 61, 51, 0.18);
+        }
         .fade-in { animation: fadeIn 0.3s ease-out; }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
 

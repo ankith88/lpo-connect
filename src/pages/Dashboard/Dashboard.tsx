@@ -400,7 +400,8 @@ const Dashboard: React.FC = () => {
         preferred_time: job.preferredTime || "",
         service_name: job.service || "null",
         service_internal_id: currentServiceInternalId || "null",
-        date: job.date || "null"
+        date: job.date || "null",
+        address2: job.customer?.address2 || ""
       });
 
       console.log("Triggering NetSuite Job Sync (2529) for job:", job.id, Object.fromEntries(params2529));
