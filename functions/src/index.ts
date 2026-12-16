@@ -4305,4 +4305,292 @@ export const resolveEmailByMobile = onCall(
   }
 );
 
+const getAustraliaDateInfo = () => {
+  const now = new Date();
+  const today = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Australia/Sydney",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(now);
+  const todayDayName = new Intl.DateTimeFormat("en-AU", {
+    timeZone: "Australia/Sydney",
+    weekday: "short",
+  }).format(now);
+  return { today, todayDayName };
+};
+
+/**
+ * Publicly accepts a job request from /request/:id on behalf of an operator/franchisee
+ * without exposing scheduled_jobs, jobs, or lpo/{lpoId}/customers to unauthenticated clients.
+ */
+export const acceptPublicJobRequest = onCall(
+  { cors: true },
+  async (request) => {
+    const requestId = request.data?.requestId;
+    const tentativeTime =
+      typeof request.data?.tentativeTime === "string"
+        ? request.data.tentativeTime.trim()
+        : "";
+    const zeeId =
+      typeof request.data?.zeeId === "string" && request.data.zeeId.trim()
+        ? request.data.zeeId.trim()
+        : null;
+
+    if (!requestId || typeof requestId !== "string") {
+      throw new HttpsError("invalid-argument", "requestId is required.");
+    }
+    if (!tentativeTime) {
+      throw new HttpsError("invalid-argument", "tentativeTime is required.");
+    }
+
+    const fallbackDateInfo = getAustraliaDateInfo();
+    const clientToday = request.data?.today;
+    const today =
+      typeof clientToday === "string" && /^\d{4}-\d{2}-\d{2}$/.test(clientToday)
+        ? clientToday
+        : fallbackDateInfo.today;
+    const clientDayName = request.data?.todayDayName;
+    const validDays = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const todayDayName =
+      typeof clientDayName === "string" && validDays.includes(clientDayName)
+        ? clientDayName
+        : fallbackDateInfo.todayDayName;
+
+    const db = getDB();
+    const reqRef = db.collection("requests").doc(requestId);
+    const reqSnap = await reqRef.get();
+
+    if (!reqSnap.exists) {
+      throw new HttpsError("not-found", "Request not found.");
+    }
+
+    const reqData = reqSnap.data() || {};
+    if (reqData.status === "awaiting-activation") {
+      throw new HttpsError(
+        "failed-precondition",
+        "This customer is still awaiting T&C activation."
+      );
+    }
+    if (
+      reqData.status === "awaiting-driver" ||
+      reqData.status === "completed" ||
+      reqData.status === "cancelled"
+    ) {
+      throw new HttpsError(
+        "failed-precondition",
+        "This job request has already been processed."
+      );
+    }
+
+    const lpoId = reqData.lpo_id;
+    if (!lpoId || typeof lpoId !== "string") {
+      throw new HttpsError(
+        "failed-precondition",
+        "LPO information missing for this request."
+      );
+    }
+
+    const netsuiteCustomerId =
+      reqData.netsuiteCustomerId || reqData.customer?.netsuiteId || "";
+
+    let serviceInternalId = "";
+    let serviceRate = "";
+
+    if (reqData.customer?.company) {
+      try {
+        const custSnap = await db
+          .collection(`lpo/${lpoId}/customers`)
+          .where("companyName", "==", reqData.customer.company)
+          .limit(1)
+          .get();
+
+        if (!custSnap.empty) {
+          const c = custSnap.docs[0].data() || {};
+          if (reqData.service === "lpo-to-site") {
+            serviceInternalId = c.lpoServiceAMPOInternalID || "";
+            serviceRate = c.lpoServiceAMPORate || "";
+          } else if (reqData.service === "site-to-lpo") {
+            serviceInternalId = c.lpoServicePMPOInternalID || "";
+            serviceRate = c.lpoServicePMPORate || "";
+          } else if (reqData.service === "round-trip") {
+            serviceInternalId = c.lpoServiceAMPOPMPOInternalID || "";
+            serviceRate = c.lpoServiceAMPOPMPORate || "";
+          }
+        }
+      } catch (err) {
+        console.error("Error fetching customer service metadata:", err);
+      }
+    }
+
+    let finalJobId = "";
+    let templateRef: admin.firestore.DocumentReference | null = null;
+    let jobDocRef: admin.firestore.DocumentReference | null = null;
+    const acceptedCustId = zeeId || reqData.jobAcceptedCustInternalId || null;
+
+    if (reqData.jobType === "scheduled") {
+      templateRef = await db.collection("scheduled_jobs").add({
+        ...reqData,
+        lpo_id: lpoId,
+        status: "awaiting-driver",
+        serviceInternalId,
+        serviceRate,
+        createdAt: new Date(),
+        originalRequestId: requestId,
+        operatorNetSuiteId: null,
+        operatorName: null,
+        operatorEmail: null,
+        operatorPhone: null,
+        jobAcceptedCustInternalId: acceptedCustId,
+        tentativeTime,
+      });
+
+      finalJobId = templateRef.id;
+
+      if (
+        reqData.date &&
+        reqData.date <= today &&
+        Array.isArray(reqData.frequency) &&
+        reqData.frequency.includes(todayDayName)
+      ) {
+        jobDocRef = await db.collection("jobs").add({
+          ...reqData,
+          lpo_id: lpoId,
+          status: "awaiting-driver",
+          syncedWithNetSuite: false,
+          serviceInternalId,
+          serviceRate,
+          createdAt: new Date(),
+          jobType: "scheduled_instance",
+          scheduledJobId: templateRef.id,
+          date: today,
+          originalRequestId: requestId,
+          operatorNetSuiteId: null,
+          operatorName: null,
+          operatorEmail: null,
+          operatorPhone: null,
+          jobAcceptedCustInternalId: acceptedCustId,
+          tentativeTime,
+        });
+        finalJobId = jobDocRef.id;
+      }
+    } else {
+      jobDocRef = await db.collection("jobs").add({
+        ...reqData,
+        lpo_id: lpoId,
+        status: "awaiting-driver",
+        syncedWithNetSuite: false,
+        serviceInternalId,
+        serviceRate,
+        createdAt: new Date(),
+        originalRequestId: requestId,
+        operatorNetSuiteId: null,
+        operatorName: null,
+        operatorEmail: null,
+        operatorPhone: null,
+        jobAcceptedCustInternalId: acceptedCustId,
+        tentativeTime,
+      });
+      finalJobId = jobDocRef.id;
+    }
+
+    let currentAcceptedCustId = acceptedCustId || "";
+    let currentServiceInternalId = serviceInternalId;
+
+    if (finalJobId) {
+      const SECOND_NETSUITE_API =
+        "https://1048144.extforms.netsuite.com/app/site/hosting/scriptlet.nl?script=2536&deploy=1&compid=1048144&ns-at=AAEJ7tMQhaB4QYR7Pw-EtSlrxcIMl2il8br6cxfmm6xmf7VP-1w";
+
+      const params2536 = new URLSearchParams({
+        job_id: finalJobId,
+        lpo_id: lpoId,
+        customer_id: netsuiteCustomerId,
+        email: reqData.customer?.email || "",
+        firstName: reqData.customer?.firstName || "",
+        service: reqData.service || "",
+        date: reqData.date || "null",
+        frequency:
+          reqData.jobType === "scheduled"
+            ? (Array.isArray(reqData.frequency) ? reqData.frequency.join(",") : "") || "null"
+            : "null",
+        zee_id: currentAcceptedCustId,
+      });
+
+      try {
+        const res2536 = await fetch(`${SECOND_NETSUITE_API}&${params2536.toString()}`);
+        const data2536: any = await res2536.json();
+
+        if (data2536.jobAcceptedCustInternalId || data2536.serviceInternalId) {
+          const updates: Record<string, any> = {};
+          if (data2536.jobAcceptedCustInternalId) {
+            updates.jobAcceptedCustInternalId = data2536.jobAcceptedCustInternalId;
+            currentAcceptedCustId = data2536.jobAcceptedCustInternalId;
+          }
+          if (data2536.serviceInternalId) {
+            updates.serviceInternalId = data2536.serviceInternalId;
+            currentServiceInternalId = data2536.serviceInternalId;
+          }
+
+          if (templateRef) {
+            await templateRef.update(updates);
+          }
+          if (jobDocRef) {
+            await jobDocRef.update(updates);
+          }
+          await reqRef.update(updates);
+        }
+      } catch (err) {
+        console.error("NetSuite Confirmation (2536) Error:", err);
+      }
+    }
+
+    if (reqData.date === today && jobDocRef) {
+      const NETSUITE_API =
+        "https://1048144.extforms.netsuite.com/app/site/hosting/scriptlet.nl?script=2529&deploy=1&compid=1048144&ns-at=AAEJ7tMQUHvAyCn2ri9BfAPTI9fsSABUWunIfqrEj4J_2hC-e3o";
+
+      const params2529 = new URLSearchParams({
+        job_id: jobDocRef.id,
+        billing: reqData.billing || "",
+        customer_id: netsuiteCustomerId,
+        accepted_cust_id: currentAcceptedCustId,
+        jobAcceptedCustInternalId: currentAcceptedCustId,
+        instructions: reqData.customer?.instructions || "",
+        job_type: reqData.jobType || "",
+        lpo_id: lpoId,
+        request_id: requestId,
+        preferred_time: reqData.preferredTime || "",
+        service_name: reqData.service || "null",
+        service_internal_id: currentServiceInternalId || "null",
+        date: reqData.date || "null",
+        address2: reqData.customer?.address2 || "",
+      });
+
+      try {
+        await fetch(`${NETSUITE_API}&${params2529.toString()}`);
+      } catch (err) {
+        console.error("NetSuite Sync (2529) Error:", err);
+      }
+    }
+
+    const acceptMessage = {
+      sender: "operator",
+      text: `Job Accepted. Tentative service time: ${tentativeTime}`,
+      timestamp: new Date().toISOString(),
+      zee: zeeId,
+    };
+
+    await reqRef.update({
+      status: "awaiting-driver",
+      tentativeTime,
+      chat: admin.firestore.FieldValue.arrayUnion(acceptMessage),
+    });
+
+    return {
+      success: true,
+      jobId: finalJobId,
+      templateId: templateRef?.id || null,
+    };
+  }
+);
+
 
