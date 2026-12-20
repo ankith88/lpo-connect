@@ -28,6 +28,7 @@ import { useLpo } from '../../context/LpoContext';
 import { collection, query, where, getDocs, addDoc, doc, updateDoc, serverTimestamp, arrayUnion } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
 import { db, googleMapsApiKey, functions } from '../../firebase/config';
+import { callNetSuiteApi } from '../../utils/netsuite';
 
 type ServiceType = 'site-to-lpo' | 'lpo-to-site' | 'round-trip';
 type BillingOption = 'customer' | 'lpo';
@@ -753,8 +754,7 @@ const NewJobForm: React.FC = () => {
             preferredTime: formData.preferredTime || "",
             timeConstraintType: formData.timeConstraintType || "AFTER"
           });
-          const nsResponse = await fetch(`${NETSUITE_API}&${params.toString()}`);
-          nsResult = await nsResponse.json();
+          nsResult = await callNetSuiteApi(`${NETSUITE_API}&${params.toString()}`);
           console.log("NetSuite Script 2527 Fallback Response:", nsResult);
 
           if (nsResult.success && nsResult.customerInternalId) {
@@ -914,8 +914,7 @@ const NewJobForm: React.FC = () => {
       try {
         const customer_id = nsResult.customerInternalId || formData.customer.netsuiteId || "";
         const address2Param = effectiveFormData.customer.address2 ? `&address2=${encodeURIComponent(effectiveFormData.customer.address2)}` : "";
-        const confirmResponse = await fetch(`${SECOND_NETSUITE_API}&request_id=${finalRequestId}&lpo_id=${lpo.id}&customer_id=${customer_id}${address2Param}`);
-        const confirmResult = await confirmResponse.json();
+        const confirmResult = await callNetSuiteApi(`${SECOND_NETSUITE_API}&request_id=${finalRequestId}&lpo_id=${lpo.id}&customer_id=${customer_id}${address2Param}`);
         if (confirmResult.success && confirmResult.message) {
           setNetsuiteMessage(confirmResult.message);
         }

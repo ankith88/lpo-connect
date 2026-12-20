@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, Trash2, RefreshCw, AlertTriangle, Send } from 'lucide-react';
 import { getFunctions, httpsCallable } from 'firebase/functions';
+import { callNetSuiteApi } from '../utils/netsuite';
 
 interface CancelJobModalProps {
   isOpen: boolean;
@@ -46,8 +47,7 @@ const CancelJobModal: React.FC<CancelJobModalProps> = ({ isOpen, onClose, job, o
       console.log("Syncing cancellation with NetSuite (2533)...", Object.fromEntries(params));
       
       // We don't block on NetSuite, but we log the attempt
-      fetch(`${NETSUITE_API}&${params.toString()}`)
-        .then(res => res.json())
+      callNetSuiteApi(`${NETSUITE_API}&${params.toString()}`)
         .then(data => console.log("NetSuite Cancellation Sync Response:", data))
         .catch(err => console.error("NetSuite Cancellation Sync Error:", err));
 

@@ -26,6 +26,7 @@ import { sortStops } from '../../utils/stops';
 import { db } from '../../firebase/config';
 import { useLpo } from '../../context/LpoContext';
 import CustomSelect from '../../components/CustomSelect';
+import { callNetSuiteApi } from '../../utils/netsuite';
 
 const AwaitingTCPage: React.FC = () => {
   const { lpo, isAdmin, isRealAdmin, isImpersonating, userData, user, selectedLpoIds, setSelectedLpoIds, allLpos } = useLpo();
@@ -117,8 +118,7 @@ const AwaitingTCPage: React.FC = () => {
           console.log("Syncing T&C request deletion with NetSuite (2533)...", Object.fromEntries(params));
           
           try {
-            const res = await fetch(`${NETSUITE_API}&${params.toString()}`);
-            const data = await res.json();
+            const data = await callNetSuiteApi(`${NETSUITE_API}&${params.toString()}`);
             console.log("NetSuite T&C Sync Response:", data);
           } catch (netErr) {
             console.error("NetSuite T&C Sync Error:", netErr);
@@ -327,8 +327,7 @@ const AwaitingTCPage: React.FC = () => {
     setResendingId(job.id);
     try {
       const API_URL = `https://1048144.extforms.netsuite.com/app/site/hosting/scriptlet.nl?script=2637&deploy=1&compid=1048144&ns-at=AAEJ7tMQrC0U5eU7eURqGp_fiWWSwngcoYtGs8zoTcbsZ8JJkNk&customer_id=${customerId}&lpo_id=${lpoId}`;
-      const response = await fetch(API_URL);
-      const result = await response.json();
+      const result = await callNetSuiteApi(API_URL);
       if (result.success) {
         alert("SCF Form resent successfully!");
       } else {

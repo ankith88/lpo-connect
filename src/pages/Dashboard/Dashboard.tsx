@@ -33,6 +33,7 @@ import {
 import LoadingScreen from '../../components/LoadingScreen';
 import SupportEmailModal from '../../components/SupportEmailModal';
 import CancelJobModal from '../../components/CancelJobModal';
+import { callNetSuiteApi } from '../../utils/netsuite';
 import PodModal from '../../components/PodModal';
 import { collection, query, where, getDocs, deleteDoc, doc, updateDoc, orderBy, arrayUnion, addDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../../firebase/config';
@@ -306,8 +307,7 @@ const Dashboard: React.FC = () => {
 
     try {
       console.log(`Triggering NetSuite Communication for job ${job.id} with message: ${commMessage}`);
-      const response = await fetch(`${NETSUITE_API}&${params.toString()}`);
-      const data = await response.json();
+      const data = await callNetSuiteApi(`${NETSUITE_API}&${params.toString()}`);
       console.log("NetSuite Communication Response:", data);
       alert("Message sent to operator successfully.");
       setIsCommModalOpen(false);
@@ -330,12 +330,14 @@ const Dashboard: React.FC = () => {
     }
 
     const netsuiteCustomerId = job.netsuiteCustomerId || job.customer?.netsuiteId || "";
+    const customerCache = customerDetailsMap[`${lpoId}_${job.customer?.company}`];
+    const franchiseeId = job.customer?.franchisee || customerCache?.franchisee || "";
     let currentAcceptedCustId = job.jobAcceptedCustInternalId || "";
     let currentServiceInternalId = job.serviceInternalId || "";
 
     // Fallback ID lookup from customer cache if needed
-    if (!currentServiceInternalId && customerDetailsMap[`${lpoId}_${job.customer?.company}`]) {
-      const c = customerDetailsMap[`${lpoId}_${job.customer?.company}`];
+    if (!currentServiceInternalId && customerCache) {
+      const c = customerCache;
       if (job.service === 'lpo-to-site') {
         currentServiceInternalId = c.lpoServiceAMPOInternalID || '';
       } else if (job.service === 'site-to-lpo') {
@@ -344,8 +346,8 @@ const Dashboard: React.FC = () => {
         currentServiceInternalId = c.lpoServiceAMPOPMPOInternalID || '';
       }
     }
-    if (!currentAcceptedCustId && customerDetailsMap[`${lpoId}_${job.customer?.company}`]) {
-      const c = customerDetailsMap[`${lpoId}_${job.customer?.company}`];
+    if (!currentAcceptedCustId && customerCache) {
+      const c = customerCache;
       currentAcceptedCustId = c.franchisee || c.companyId || '';
     }
 
@@ -364,14 +366,13 @@ const Dashboard: React.FC = () => {
         service: job.service || "",
         date: job.date || "null",
         frequency: (job.jobType === 'scheduled' || job.jobType === 'scheduled_instance') ? (job.frequency?.join(',') || "null") : "null",
-        zee_id: currentAcceptedCustId
+        zee_id: franchiseeId
       });
 
       console.log("Triggering NetSuite Confirmation (2536) for job:", job.id, Object.fromEntries(params2536));
 
       try {
-        const res2536 = await fetch(`${SECOND_NETSUITE_API}&${params2536.toString()}`);
-        const data2536 = await res2536.json();
+        const data2536 = await callNetSuiteApi(`${SECOND_NETSUITE_API}&${params2536.toString()}`);
         console.log("NetSuite Confirmation (2536) Response:", data2536);
 
         if (data2536.jobAcceptedCustInternalId) {
@@ -406,8 +407,7 @@ const Dashboard: React.FC = () => {
 
       console.log("Triggering NetSuite Job Sync (2529) for job:", job.id, Object.fromEntries(params2529));
 
-      const res2529 = await fetch(`${NETSUITE_API}&${params2529.toString()}`);
-      const data2529 = await res2529.json();
+      const data2529 = await callNetSuiteApi(`${NETSUITE_API}&${params2529.toString()}`);
       console.log("NetSuite Sync (2529) Response:", data2529);
 
       // Step 3: Update Firestore job document
@@ -658,8 +658,7 @@ const Dashboard: React.FC = () => {
           lpo_id: job.lpo_id || ""
         });
 
-        fetch(`${NETSUITE_API}&${params.toString()}`)
-          .then(res => res.json())
+        callNetSuiteApi(`${NETSUITE_API}&${params.toString()}`)
           .then(data => console.log("NetSuite Job Cancellation Sync:", data))
           .catch(err => console.error("NetSuite Job Cancellation Error:", err));
       }
@@ -684,8 +683,7 @@ const Dashboard: React.FC = () => {
 
         console.log("Syncing request deletion with NetSuite (2533)...", Object.fromEntries(params));
         
-        fetch(`${NETSUITE_API}&${params.toString()}`)
-          .then(res => res.json())
+        callNetSuiteApi(`${NETSUITE_API}&${params.toString()}`)
           .then(data => console.log("NetSuite Request Sync Response:", data))
           .catch(err => console.error("NetSuite Request Sync Error:", err));
       }
@@ -716,7 +714,7 @@ const Dashboard: React.FC = () => {
             lpo_id: request.lpo_id || ""
           });
 
-          await fetch(`${NETSUITE_API}&${params.toString()}`).catch(e => console.error("NetSuite Instance Cancel Error:", e));
+          await callNetSuiteApi(`${NETSUITE_API}&${params.toString()}`).catch(e => console.error("NetSuite Instance Cancel Error:", e));
           await deleteDoc(doc(db, 'jobs', jobDoc.id));
         }
 
@@ -728,7 +726,7 @@ const Dashboard: React.FC = () => {
           lpo_id: request.lpo_id || ""
         });
         console.log("Syncing request cancellation with NetSuite (2533)...", Object.fromEntries(requestParams));
-        await fetch(`${NETSUITE_API}&${requestParams.toString()}`).catch(e => console.error("NetSuite Request Cancel Error:", e));
+        await callNetSuiteApi(`${NETSUITE_API}&${requestParams.toString()}`).catch(e => console.error("NetSuite Request Cancel Error:", e));
 
         // 2. Find and cancel related scheduled_jobs (templates)
         const schedQ = query(collection(db, 'scheduled_jobs'), where('originalRequestId', '==', id));

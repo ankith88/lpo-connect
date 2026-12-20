@@ -867,20 +867,33 @@ export const sendEmailFromNetSuite = onRequest({
 });
 
 // Logic: callNetSuite
-export const callNetSuite = onCall(async (request) => {
+export const callNetSuite = onCall({ invoker: "public" }, async (request) => {
   await validateActiveUser(request.auth);
 
   const { url } = request.data;
-  if (!url) {
+  if (!url || typeof url !== "string") {
     throw new HttpsError("invalid-argument", "The function must be called with a 'url' argument.");
+  }
+
+  if (!url.startsWith("https://1048144.extforms.netsuite.com/app/site/hosting/scriptlet.nl")) {
+    throw new HttpsError("invalid-argument", "Invalid NetSuite URL.");
   }
 
   console.log(`Calling NetSuite URL: ${url}`);
   try {
     const response = await fetch(url);
-    const result = await response.json();
-    return result;
+    const text = await response.text();
+    if (!response.ok) {
+      console.error(`NetSuite Proxy HTTP ${response.status}:`, text.slice(0, 500));
+      throw new HttpsError("internal", `NetSuite API returned HTTP ${response.status}`);
+    }
+    try {
+      return JSON.parse(text);
+    } catch {
+      return { ok: true, raw: text };
+    }
   } catch (error) {
+    if (error instanceof HttpsError) throw error;
     console.error("NetSuite Proxy Error:", error);
     throw new HttpsError("internal", "Failed to communicate with NetSuite API.");
   }
@@ -4513,7 +4526,7 @@ export const acceptPublicJobRequest = onCall(
           reqData.jobType === "scheduled"
             ? (Array.isArray(reqData.frequency) ? reqData.frequency.join(",") : "") || "null"
             : "null",
-        zee_id: currentAcceptedCustId,
+        zee_id: zeeId || reqData.customer?.franchisee || "",
       });
 
       try {

@@ -1,10 +1,10 @@
 import React, { useEffect, useState, useRef } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { 
-  doc, 
-  updateDoc, 
+import {
+  doc,
+  updateDoc,
   deleteDoc,
-  collection, 
+  collection,
   onSnapshot,
   arrayUnion,
   query,
@@ -12,13 +12,13 @@ import {
   getDocs,
   serverTimestamp
 } from 'firebase/firestore';
-import { 
-  Building2, 
-  MapPin, 
-  Clock, 
-  Truck, 
-  ChevronLeft, 
-  MessageSquare, 
+import {
+  Building2,
+  MapPin,
+  Clock,
+  Truck,
+  ChevronLeft,
+  MessageSquare,
   Send,
   XCircle,
   CheckCircle2,
@@ -41,6 +41,7 @@ import { db, functions } from '../../firebase/config';
 import { useLpo } from '../../context/LpoContext';
 import { formatDateForInput, parseLocalDate, getDayName } from '../../utils/scheduling';
 import { requestNotificationPermission, saveTokenToFirestore, onForegroundMessage } from '../../utils/notifications';
+import { callNetSuiteApi } from '../../utils/netsuite';
 
 const RequestPage: React.FC = () => {
   const { id } = useParams<{ id: string }>();
@@ -59,8 +60,8 @@ const RequestPage: React.FC = () => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const zeeParam = searchParams.get('zee');
-  const [franchisees, setFranchisees] = useState<{id: string, name: string}[]>([]);
-  
+  const [franchisees, setFranchisees] = useState<{ id: string, name: string }[]>([]);
+
   // Rejection Modal State
   const [isRejectModalOpen, setIsRejectModalOpen] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
@@ -179,7 +180,7 @@ const RequestPage: React.FC = () => {
       const token = await requestNotificationPermission();
       if (token) {
         if ((isLpoUser || isAdmin) && userData?.uid && !isImpersonating) {
-          saveTokenToFirestore(token, 'operator', userData.uid); 
+          saveTokenToFirestore(token, 'operator', userData.uid);
         } else if (!isLpoUser && !isAdmin && id) {
           saveTokenToFirestore(token, 'customer', id);
         }
@@ -236,7 +237,7 @@ const RequestPage: React.FC = () => {
 
     // If a new message arrived from the OTHER person
     const isFromOther = ((isLpoUser || isAdmin) && lastMsg.sender === 'user') || (!isLpoUser && !isAdmin && lastMsg.sender === 'operator');
-    
+
     if (isFromOther) {
       if (audioRef.current) {
         audioRef.current.play().catch(e => console.log("Audio play blocked by browser", e));
@@ -279,11 +280,11 @@ const RequestPage: React.FC = () => {
       setLoading(true);
       try {
         const NETSUITE_API = "https://1048144.extforms.netsuite.com/app/site/hosting/scriptlet.nl?script=2533&deploy=1&compid=1048144&ns-at=AAEJ7tMQft1Dl2RVClm4B9TZr9MEKQ4mSl-fhRftfdOXMPsHlRI";
-        
+
         // 1. Find and cancel all related jobs (instances)
         const jobsQ = query(collection(db, 'jobs'), where('originalRequestId', '==', id));
         const jobsSnap = await getDocs(jobsQ);
-        
+
         for (const jobDoc of jobsSnap.docs) {
           const params = new URLSearchParams({
             job_id: jobDoc.id,
@@ -292,7 +293,7 @@ const RequestPage: React.FC = () => {
             lpo_id: request.lpo_id || ""
           });
 
-          await fetch(`${NETSUITE_API}&${params.toString()}`).catch(e => console.error("NetSuite Instance Cancel Error:", e));
+          await callNetSuiteApi(`${NETSUITE_API}&${params.toString()}`).catch(e => console.error("NetSuite Instance Cancel Error:", e));
           await deleteDoc(doc(db, 'jobs', jobDoc.id));
         }
 
@@ -304,12 +305,12 @@ const RequestPage: React.FC = () => {
           lpo_id: request.lpo_id || ""
         });
         console.log("Syncing request cancellation with NetSuite (2533)...", Object.fromEntries(requestParams));
-        await fetch(`${NETSUITE_API}&${requestParams.toString()}`).catch(e => console.error("NetSuite Request Cancel Error:", e));
+        await callNetSuiteApi(`${NETSUITE_API}&${requestParams.toString()}`).catch(e => console.error("NetSuite Request Cancel Error:", e));
 
         // 2. Find and cancel related scheduled_jobs (templates)
         const schedQ = query(collection(db, 'scheduled_jobs'), where('originalRequestId', '==', id));
         const schedSnap = await getDocs(schedQ);
-        
+
         for (const schedDoc of schedSnap.docs) {
           await deleteDoc(doc(db, 'scheduled_jobs', schedDoc.id));
         }
@@ -350,8 +351,8 @@ const RequestPage: React.FC = () => {
 
     setIsAcceptingTc(true);
     try {
-      const adminName = userData?.first_name 
-        ? `${userData.first_name} ${userData.last_name || ''}`.trim() 
+      const adminName = userData?.first_name
+        ? `${userData.first_name} ${userData.last_name || ''}`.trim()
         : (user?.displayName || user?.email || 'Admin');
       const adminRole = userData?.role === 'superadmin' ? 'Super Admin' : 'Admin';
       const adminEmail = user?.email || userData?.email || '';
@@ -465,9 +466,12 @@ const RequestPage: React.FC = () => {
       return;
     }
 
-    if (request.status === 'new-time-proposed' && isLpoUser && !isAdmin) {
-      // Bypass modal if accepting a proposed time as a regular LPO user
-      confirmAccept(request.preferredTime);
+    const preferredTime =
+      typeof request.preferredTime === 'string' ? request.preferredTime.trim() : '';
+
+    if (preferredTime) {
+      // Time Priority / proposed-time requests already have a target time; accept directly with it.
+      confirmAccept(preferredTime);
     } else {
       setIsAcceptModalOpen(true);
     }
@@ -562,7 +566,7 @@ const RequestPage: React.FC = () => {
 
       // NetSuite Integration for Rejection Alert
       const NETSUITE_API = "https://1048144.extforms.netsuite.com/app/site/hosting/scriptlet.nl?script=2532&deploy=1&compid=1048144&ns-at=AAEJ7tMQboW4e_4uOdEOkAJSDSB2d-67rLJ9FX2eFCl6Rfo5vSY";
-      
+
       const params = new URLSearchParams({
         action: 'reject',
         request_id: request.id,
@@ -573,8 +577,7 @@ const RequestPage: React.FC = () => {
         zee_id: zeeParam || ""
       });
 
-      fetch(`${NETSUITE_API}&${params.toString()}`)
-        .then(res => res.json())
+      callNetSuiteApi(`${NETSUITE_API}&${params.toString()}`)
         .then(data => console.log("NetSuite Reject Sync:", data))
         .catch(err => console.error("NetSuite Reject Error:", err));
 
@@ -653,15 +656,15 @@ const RequestPage: React.FC = () => {
   if (error) {
     return (
       <div className="request-page-error">
-         <div className="error-card glass">
-            <XCircle size={64} color="#ff4757" />
-            <h2>Coordination Inactive</h2>
-            <p>{error}</p>
-            <button onClick={() => window.location.href = '/dashboard'} className="btn-primary">
-              GO TO DASHBOARD
-            </button>
-         </div>
-         <style>{`
+        <div className="error-card glass">
+          <XCircle size={64} color="#ff4757" />
+          <h2>Coordination Inactive</h2>
+          <p>{error}</p>
+          <button onClick={() => window.location.href = '/dashboard'} className="btn-primary">
+            GO TO DASHBOARD
+          </button>
+        </div>
+        <style>{`
             .request-page-error { height: 100vh; display: flex; align-items: center; justify-content: center; background: var(--offwhite); padding: 20px; }
             .error-card { text-align: center; padding: 40px; border-radius: 32px; max-width: 500px; }
             .error-card h2 { margin: 24px 0 12px; color: var(--ink); }
@@ -684,491 +687,491 @@ const RequestPage: React.FC = () => {
 
       <div className=" coordination-container">
         <header className="request-header">
-           <button className="back-btn" onClick={() => window.history.back()}>
-              <ChevronLeft size={20} />
-              <span>Back</span>
-           </button>
-           <div className="header-main">
-              <div className={`status-pill ${request.status}`}>
-                {request.status === 'awaiting-driver' ? 'Awaiting Driver' : 
-                 request.status === 'awaiting-activation' ? 'Awaiting Activation' : 
-                 request.status === 'cancelled' ? 'Cancelled' :
-                 request.status === 'rejected' ? 'Request Declined' :
-                 request.status === 'new-time-proposed' ? 'New Time Proposed' :
-                 'Coordination Phase'}
+          <button className="back-btn" onClick={() => window.history.back()}>
+            <ChevronLeft size={20} />
+            <span>Back</span>
+          </button>
+          <div className="header-main">
+            <div className={`status-pill ${request.status}`}>
+              {request.status === 'awaiting-driver' ? 'Awaiting Driver' :
+                request.status === 'awaiting-activation' ? 'Awaiting Activation' :
+                  request.status === 'cancelled' ? 'Cancelled' :
+                    request.status === 'rejected' ? 'Request Declined' :
+                      request.status === 'new-time-proposed' ? 'New Time Proposed' :
+                        'Coordination Phase'}
+            </div>
+            <h1>Job Request Coordination</h1>
+            <div className="reference-group">
+              <p>Reference: #{request.id.slice(0, 8).toUpperCase()}</p>
+              <button
+                className="copy-ref-btn"
+                onClick={() => {
+                  navigator.clipboard.writeText(request.id);
+                  alert("Reference ID copied to clipboard!");
+                }}
+                title="Copy Full Reference ID"
+              >
+                <Copy size={14} />
+              </button>
+            </div>
+            {request.status === 'awaiting-activation' && (
+              <div className="tc-banner fade-in">
+                <div className="tc-icon"><Clock size={16} /></div>
+                <div className="tc-text">
+                  <strong>Awaiting T&C:</strong> The system is still waiting for the customer to accept the Terms & Conditions.
+                </div>
+                {isAdmin && (
+                  <button
+                    className="btn-accept-tc-inline"
+                    onClick={handleAcceptTcOnBehalf}
+                    disabled={isAcceptingTc}
+                    title="Accept Terms & Conditions on behalf of customer"
+                  >
+                    <CheckCircle2 size={14} className={isAcceptingTc ? 'spin' : ''} />
+                    <span>{isAcceptingTc ? 'ACCEPTING T&C...' : 'ACCEPT T&C ON BEHALF'}</span>
+                  </button>
+                )}
               </div>
-              <h1>Job Request Coordination</h1>
-              <div className="reference-group">
-                <p>Reference: #{request.id.slice(0, 8).toUpperCase()}</p>
-                <button 
-                  className="copy-ref-btn" 
-                  onClick={() => {
-                    navigator.clipboard.writeText(request.id);
-                    alert("Reference ID copied to clipboard!");
-                  }}
-                  title="Copy Full Reference ID"
-                >
-                  <Copy size={14} />
-                </button>
-              </div>
-              {request.status === 'awaiting-activation' && (
-                <div className="tc-banner fade-in">
-                  <div className="tc-icon"><Clock size={16} /></div>
-                  <div className="tc-text">
-                    <strong>Awaiting T&C:</strong> The system is still waiting for the customer to accept the Terms & Conditions.
-                  </div>
-                  {isAdmin && (
-                    <button 
-                      className="btn-accept-tc-inline"
-                      onClick={handleAcceptTcOnBehalf}
-                      disabled={isAcceptingTc}
-                      title="Accept Terms & Conditions on behalf of customer"
-                    >
-                      <CheckCircle2 size={14} className={isAcceptingTc ? 'spin' : ''} />
-                      <span>{isAcceptingTc ? 'ACCEPTING T&C...' : 'ACCEPT T&C ON BEHALF'}</span>
+            )}
+          </div>
+
+          {(request.status === 'pending' || request.status === 'new-time-proposed' || request.status === 'awaiting-activation') && !isHistory && (
+            <div className="operator-actions desktop-only">
+              {isAdmin ? (
+                <>
+                  <button className="btn-reject" onClick={handleCancelRequest}>
+                    <XCircle size={18} /> CANCEL REQUEST
+                  </button>
+                  <button className="btn-reject" onClick={handleReject}>
+                    <XCircle size={18} /> DECLINE JOB
+                  </button>
+                  {request.preferredTime && (
+                    <button className="btn-propose" onClick={() => setIsTimeModalOpen(true)}>
+                      <Clock size={18} /> PROPOSE NEW TIME
                     </button>
                   )}
-                </div>
+                  {request.status === 'awaiting-activation' ? (
+                    <button
+                      className="btn-accept shadow-teal"
+                      onClick={handleAcceptTcOnBehalf}
+                      disabled={isAcceptingTc}
+                      style={{ background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)' }}
+                      title="Accept Terms & Conditions on behalf of customer"
+                    >
+                      <div className="accept-content">
+                        <CheckCircle2 size={18} className={isAcceptingTc ? 'spin' : ''} />
+                        <span>{isAcceptingTc ? 'ACCEPTING T&C...' : 'ACCEPT T&C ON BEHALF'}</span>
+                      </div>
+                    </button>
+                  ) : (
+                    <button
+                      className="btn-accept shadow-teal"
+                      onClick={handleAccept}
+                    >
+                      <div className="accept-content">
+                        <CheckCircle2 size={18} />
+                        <span>{request.status === 'new-time-proposed' ? 'ACCEPT NEW TIME' : 'ACCEPT JOB'}</span>
+                      </div>
+                      {request.preferredTime && (
+                        <div className="btn-badge">Time Priority</div>
+                      )}
+                    </button>
+                  )}
+                </>
+              ) : isLpoUser ? (
+                <>
+                  <button className="btn-reject" onClick={handleCancelRequest}>
+                    <XCircle size={18} /> CANCEL REQUEST
+                  </button>
+                  {request.status === 'new-time-proposed' && (
+                    <button className="btn-accept shadow-teal" onClick={handleAccept}>
+                      <div className="accept-content">
+                        <CheckCircle2 size={18} />
+                        <span>ACCEPT NEW TIME</span>
+                      </div>
+                    </button>
+                  )}
+                </>
+              ) : (
+                <>
+                  <button className="btn-reject" onClick={handleReject}>
+                    <XCircle size={18} /> DECLINE JOB
+                  </button>
+                  {request.preferredTime && (
+                    <button className="btn-propose" onClick={() => setIsTimeModalOpen(true)}>
+                      <Clock size={18} /> PROPOSE NEW TIME
+                    </button>
+                  )}
+                  <button
+                    className={`btn-accept ${request.status === 'awaiting-activation' ? 'disabled' : 'shadow-teal'}`}
+                    onClick={handleAccept}
+                    title={request.status === 'awaiting-activation' ? "Awaiting Customer T&C Activation" : ""}
+                  >
+                    <div className="accept-content">
+                      <CheckCircle2 size={18} />
+                      <span>ACCEPT JOB</span>
+                    </div>
+                    {request.preferredTime && (
+                      <div className="btn-badge">Time Priority</div>
+                    )}
+                  </button>
+                </>
               )}
-           </div>
-           
-           {(request.status === 'pending' || request.status === 'new-time-proposed' || request.status === 'awaiting-activation') && !isHistory && (
-             <div className="operator-actions desktop-only">
-               {isAdmin ? (
-                 <>
-                   <button className="btn-reject" onClick={handleCancelRequest}>
-                     <XCircle size={18} /> CANCEL REQUEST
-                   </button>
-                   <button className="btn-reject" onClick={handleReject}>
-                     <XCircle size={18} /> DECLINE JOB
-                   </button>
-                   {request.preferredTime && (
-                     <button className="btn-propose" onClick={() => setIsTimeModalOpen(true)}>
-                       <Clock size={18} /> PROPOSE NEW TIME
-                     </button>
-                   )}
-                   {request.status === 'awaiting-activation' ? (
-                     <button 
-                       className="btn-accept shadow-teal" 
-                       onClick={handleAcceptTcOnBehalf}
-                       disabled={isAcceptingTc}
-                       style={{ background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)' }}
-                       title="Accept Terms & Conditions on behalf of customer"
-                     >
-                       <div className="accept-content">
-                         <CheckCircle2 size={18} className={isAcceptingTc ? 'spin' : ''} />
-                         <span>{isAcceptingTc ? 'ACCEPTING T&C...' : 'ACCEPT T&C ON BEHALF'}</span>
-                       </div>
-                     </button>
-                   ) : (
-                     <button 
-                       className="btn-accept shadow-teal" 
-                       onClick={handleAccept}
-                     >
-                       <div className="accept-content">
-                         <CheckCircle2 size={18} /> 
-                         <span>{request.status === 'new-time-proposed' ? 'ACCEPT NEW TIME' : 'ACCEPT JOB'}</span>
-                       </div>
-                       {request.preferredTime && (
-                         <div className="btn-badge">Time Priority</div>
-                       )}
-                     </button>
-                   )}
-                 </>
-               ) : isLpoUser ? (
-                 <>
-                   <button className="btn-reject" onClick={handleCancelRequest}>
-                     <XCircle size={18} /> CANCEL REQUEST
-                   </button>
-                   {request.status === 'new-time-proposed' && (
-                     <button className="btn-accept shadow-teal" onClick={handleAccept}>
-                        <div className="accept-content">
-                          <CheckCircle2 size={18} /> 
-                          <span>ACCEPT NEW TIME</span>
-                        </div>
-                     </button>
-                   )}
-                 </>
-               ) : (
-                 <>
-                   <button className="btn-reject" onClick={handleReject}>
-                     <XCircle size={18} /> DECLINE JOB
-                   </button>
-                   {request.preferredTime && (
-                     <button className="btn-propose" onClick={() => setIsTimeModalOpen(true)}>
-                       <Clock size={18} /> PROPOSE NEW TIME
-                     </button>
-                   )}
-                   <button 
-                     className={`btn-accept ${request.status === 'awaiting-activation' ? 'disabled' : 'shadow-teal'}`} 
-                     onClick={handleAccept}
-                     title={request.status === 'awaiting-activation' ? "Awaiting Customer T&C Activation" : ""}
-                   >
-                     <div className="accept-content">
-                       <CheckCircle2 size={18} /> 
-                       <span>ACCEPT JOB</span>
-                     </div>
-                     {request.preferredTime && (
-                       <div className="btn-badge">Time Priority</div>
-                     )}
-                   </button>
-                 </>
-               )}
-             </div>
-           )}
+            </div>
+          )}
         </header>
 
         <div className="request-grid">
-           {/* Left: Job Details */}
-           <aside className="details-sidebar glass-card">
-              <div className="detail-section">
-                 <div className="section-title">
-                    <Building2 size={18} />
-                    <h3>Client Details</h3>
-                 </div>
-                 <div className="info-box">
-                    <div className="info-row">
-                       <UserIcon size={14} />
-                       <strong>{request.customer.company}</strong>
-                    </div>
-                    <div className="info-row">
-                       <UserIcon size={14} />
-                       <span>{request.customer.firstName} {request.customer.lastName}</span>
-                    </div>
-                    <div className="info-row">
-                       <Phone size={14} />
-                       <span>{request.customer.phone}</span>
-                    </div>
-                    <div className="info-row">
-                       <Mail size={14} />
-                       <span>{request.customer.email}</span>
-                    </div>
-                 </div>
+          {/* Left: Job Details */}
+          <aside className="details-sidebar glass-card">
+            <div className="detail-section">
+              <div className="section-title">
+                <Building2 size={18} />
+                <h3>Client Details</h3>
               </div>
-
-              <div className="detail-section">
-                 <div className="section-title">
-                    <MapPin size={18} />
-                    <h3>Location</h3>
-                 </div>
-                 <div className="location-card">
-                    <p className="address">{request.customer.address}</p>
-                    <p className="suburb">{request.customer.suburb}, {request.customer.state} {request.customer.postcode}</p>
-                 </div>
-              </div>
-
-              <div className="detail-section">
-                 <div className="section-title">
-                    <Truck size={18} />
-                    <h3>Service Logistics</h3>
-                 </div>
-                 <div className="logistics-grid">
-                    <div className="log-item">
-                       <label>Service</label>
-                       <span>{request.service.replace(/-/g, ' ')}</span>
-                    </div>
-                    <div className="log-item">
-                       <label>Billing</label>
-                       <span>{request.billing}</span>
-                    </div>
-                    <div className="log-item">
-                       <label>Date</label>
-                       <span>{parseLocalDate(request.date).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })}</span>
-                    </div>
-                    {request.jobType === 'scheduled' && request.frequency && (
-                       <div className="log-item">
-                          <label>Frequency</label>
-                          <span style={{ textTransform: 'capitalize' }}>{request.frequency.join(', ')}</span>
-                       </div>
-                    )}
-                 </div>
-                 {request.preferredTime && (
-                     <div className="time-highlight-banner">
-                        <div className="time-icon-area">
-                           <Clock size={20} className="pulse-clock" />
-                        </div>
-                        <div className="time-text-area">
-                           <label>SERVICE {request.timeConstraintType === 'ON' ? 'ON' : 'AFTER'}</label>
-                           <span className="time-value">{request.preferredTime}</span>
-                        </div>
-                     </div>
-                  )}
-              </div>
-
-              {request.customer.instructions && (
-                <div className="detail-section">
-                  <div className="section-title">
-                    <Clock size={18} />
-                    <h3>Instructions</h3>
-                  </div>
-                  <div className="instructions-box">
-                     {request.customer.instructions}
-                  </div>
+              <div className="info-box">
+                <div className="info-row">
+                  <UserIcon size={14} />
+                  <strong>{request.customer.company}</strong>
                 </div>
-              )}
-
-              {/* Proof of Delivery (POD) Section */}
-              <div className="detail-section">
-                <div className="section-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <Camera size={18} />
-                    <h3>Proof of Delivery (POD)</h3>
-                  </div>
-                  {isAdmin && (
-                    <button 
-                      className="btn-pod-mini-action"
-                      onClick={() => handleOpenPod('upload')}
-                      title="Upload or manage Proof of Delivery"
-                    >
-                      <Upload size={12} />
-                      <span>{request.podPhotos && request.podPhotos.length > 0 ? 'Manage' : 'Upload'}</span>
-                    </button>
-                  )}
+                <div className="info-row">
+                  <UserIcon size={14} />
+                  <span>{request.customer.firstName} {request.customer.lastName}</span>
                 </div>
+                <div className="info-row">
+                  <Phone size={14} />
+                  <span>{request.customer.phone}</span>
+                </div>
+                <div className="info-row">
+                  <Mail size={14} />
+                  <span>{request.customer.email}</span>
+                </div>
+              </div>
+            </div>
 
-                {request.podPhotos && request.podPhotos.length > 0 ? (
-                  <div className="pod-req-gallery">
-                    <div className="pod-req-grid">
-                      {request.podPhotos.map((photo: any, idx: number) => (
-                        <div 
-                          key={photo.id || idx}
-                          className="pod-req-thumb"
-                          onClick={() => handleOpenPod('view', idx)}
-                          title="View high-resolution POD photo"
-                        >
-                          <img src={photo.url} alt={`POD ${idx + 1}`} />
-                          <div className="pod-req-overlay">
-                            <Eye size={14} />
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                    <button className="btn-view-all-pod" onClick={() => handleOpenPod('view', 0)}>
-                      <Eye size={14} />
-                      <span>View Full POD ({request.podPhotos.length})</span>
-                    </button>
-                    {request.podNotes && (
-                      <div className="pod-req-notes">
-                        <span>Note: {request.podNotes}</span>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="pod-req-empty">
-                    <span>{isAdmin ? "No POD attached. Click 'Upload' to attach delivery photos." : "No Proof of Delivery photos uploaded yet."}</span>
+            <div className="detail-section">
+              <div className="section-title">
+                <MapPin size={18} />
+                <h3>Location</h3>
+              </div>
+              <div className="location-card">
+                <p className="address">{request.customer.address}</p>
+                <p className="suburb">{request.customer.suburb}, {request.customer.state} {request.customer.postcode}</p>
+              </div>
+            </div>
+
+            <div className="detail-section">
+              <div className="section-title">
+                <Truck size={18} />
+                <h3>Service Logistics</h3>
+              </div>
+              <div className="logistics-grid">
+                <div className="log-item">
+                  <label>Service</label>
+                  <span>{request.service.replace(/-/g, ' ')}</span>
+                </div>
+                <div className="log-item">
+                  <label>Billing</label>
+                  <span>{request.billing}</span>
+                </div>
+                <div className="log-item">
+                  <label>Date</label>
+                  <span>{parseLocalDate(request.date).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' })}</span>
+                </div>
+                {request.jobType === 'scheduled' && request.frequency && (
+                  <div className="log-item">
+                    <label>Frequency</label>
+                    <span style={{ textTransform: 'capitalize' }}>{request.frequency.join(', ')}</span>
                   </div>
                 )}
               </div>
-
-               {(isLpoUser || isAdmin) && franchisees.length > 1 && (
-                <div className="detail-section">
-                  <div className="section-title">
-                    <Building2 size={18} />
-                    <h3>Franchisee Context</h3>
+              {request.preferredTime && (
+                <div className="time-highlight-banner">
+                  <div className="time-icon-area">
+                    <Clock size={20} className="pulse-clock" />
                   </div>
-                  <div className="franchisee-list">
-                    {franchisees.map(f => (
-                      <button 
-                        key={f.id} 
-                        className={`zee-switch-btn ${zeeParam === f.id ? 'active' : ''}`}
-                        onClick={() => setSearchParams({ zee: f.id })}
+                  <div className="time-text-area">
+                    <label>SERVICE {request.timeConstraintType === 'ON' ? 'ON' : 'AFTER'}</label>
+                    <span className="time-value">{request.preferredTime}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {request.customer.instructions && (
+              <div className="detail-section">
+                <div className="section-title">
+                  <Clock size={18} />
+                  <h3>Instructions</h3>
+                </div>
+                <div className="instructions-box">
+                  {request.customer.instructions}
+                </div>
+              </div>
+            )}
+
+            {/* Proof of Delivery (POD) Section */}
+            <div className="detail-section">
+              <div className="section-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <Camera size={18} />
+                  <h3>Proof of Delivery (POD)</h3>
+                </div>
+                {isAdmin && (
+                  <button
+                    className="btn-pod-mini-action"
+                    onClick={() => handleOpenPod('upload')}
+                    title="Upload or manage Proof of Delivery"
+                  >
+                    <Upload size={12} />
+                    <span>{request.podPhotos && request.podPhotos.length > 0 ? 'Manage' : 'Upload'}</span>
+                  </button>
+                )}
+              </div>
+
+              {request.podPhotos && request.podPhotos.length > 0 ? (
+                <div className="pod-req-gallery">
+                  <div className="pod-req-grid">
+                    {request.podPhotos.map((photo: any, idx: number) => (
+                      <div
+                        key={photo.id || idx}
+                        className="pod-req-thumb"
+                        onClick={() => handleOpenPod('view', idx)}
+                        title="View high-resolution POD photo"
                       >
-                        {f.name}
-                        {zeeParam === f.id && <CheckCircle2 size={14} />}
-                      </button>
+                        <img src={photo.url} alt={`POD ${idx + 1}`} />
+                        <div className="pod-req-overlay">
+                          <Eye size={14} />
+                        </div>
+                      </div>
                     ))}
                   </div>
-                  <div className="context-help">
-                    <Info size={12} />
-                    <span>Actions and notifications will be sent to the selected franchisee.</span>
-                  </div>
-                </div>
-               )}
-
-               {(isLpoUser || isAdmin) && (
-                <div className="detail-section">
-                   <button className="copy-link-btn" onClick={() => {
-                      const url = `${window.location.origin}/request/${id}?zee=${zeeParam || ''}`;
-                      navigator.clipboard.writeText(url);
-                      alert("Coordination link copied to clipboard!");
-                   }}>
-                      Copy Link for {franchisees.find(f => f.id === zeeParam)?.name || 'Franchisee'}
-                   </button>
-                </div>
-               )}
-           </aside>
-
-           {/* Right: Chat Coordination */}
-           <main className="chat-interface glass-card">
-              {isExternalUser && request.status === 'awaiting-driver' && !isHistory && (
-                 <div className="guest-connection-banner fade-in">
-                    <div className="banner-icon pulse">
-                       <Zap size={18} />
+                  <button className="btn-view-all-pod" onClick={() => handleOpenPod('view', 0)}>
+                    <Eye size={14} />
+                    <span>View Full POD ({request.podPhotos.length})</span>
+                  </button>
+                  {request.podNotes && (
+                    <div className="pod-req-notes">
+                      <span>Note: {request.podNotes}</span>
                     </div>
-                    <div className="banner-text">
-                       <strong>Keep this page open!</strong>
-                       <p>We'll notify you here with a sound when the LPO responds.</p>
-                    </div>
-                    {Notification.permission !== 'granted' && (
-                       <button className="btn-enable-alerts" onClick={async () => {
-                          const token = await requestNotificationPermission();
-                          if (token && id) {
-                             await saveTokenToFirestore(token, 'customer', id);
-                             alert("Notifications enabled! You'll get popups even if you're in another tab.");
-                          }
-                       }}>
-                          ENABLE ALERTS
-                       </button>
-                    )}
-                 </div>
-              )}
-
-              {request.status === 'rejected' && (
-                 <div className="rejection-banner-inline">
-                    <div className="banner-top">
-                       <XCircle size={20} color="#ff4757" />
-                       <h4>Request Declined</h4>
-                    </div>
-                    <div className="banner-body">
-                       <div className="banner-item">
-                          <label>Reason</label>
-                          <span>{request.rejectionReason || 'Other'}</span>
-                       </div>
-                       {request.rejectionNotes && (
-                          <div className="banner-item">
-                             <label>Notes</label>
-                             <p>{request.rejectionNotes}</p>
-                          </div>
-                       )}
-                    </div>
-                    
-                    {!isLpoUser && !isHistory && request.preferredTime && (
-                       <div className="reprocess-mini">
-                          <button className="btn-show-reprocess" onClick={() => {
-                             // Toggle a local state or just scroll to a form
-                             const el = document.getElementById('reprocess-form-anchor');
-                             el?.scrollIntoView({ behavior: 'smooth' });
-                          }}>
-                             PROPOSE NEW TIME
-                          </button>
-                       </div>
-                    )}
-                 </div>
-              )}
-
-              <div className="chat-header">
-                 <MessageSquare size={20} />
-                 <h2>Coordination Chat</h2>
-                 <span className="live-indicator">{isHistory ? 'ARCHIVED' : 'LIVE'}</span>
-              </div>
-
-              <div className="chat-messages">
-                 {(!request.chat || request.chat.length === 0) ? (
-                    <div className="empty-chat">
-                       <MessageSquare size={48} />
-                       <p>Start the coordination by sending a message.</p>
-                       <span className="hint">Questions about timing, access, or billing can be discussed here.</span>
-                    </div>
-                 ) : (
-                    request.chat
-                      .filter((msg: any) => {
-                        if (isLpoUser || isAdmin) return true;
-                        if (msg.sender === 'system') return true;
-                        // For franchisees, show messages that match their zee OR have no zee (global/legacy)
-                        return !msg.zee || msg.zee === zeeParam;
-                      })
-                      .map((msg: any, idx: number) => {
-                        if (msg.sender === 'system') {
-                           return (
-                              <div key={idx} className="system-message">
-                                 <div className="system-message-content">
-                                    <span className="system-icon"><Clock size={14} /></span>
-                                    {msg.text}
-                                 </div>
-                                 <div className="message-time">
-                                    {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                                 </div>
-                              </div>
-                           );
-                        }
-                        
-                        const senderName = msg.sender === 'operator' ? 'LPO' : 'Franchisee';
-                        const zeeInfo = (isLpoUser || isAdmin) && msg.zee ? franchisees.find(f => f.id === msg.zee) : null;
-
-                        return (
-                           <div key={idx} className={`message-bubble ${msg.sender}`}>
-                              <div className="sender-label">
-                                 {senderName}
-                                 {zeeInfo && <span className="zee-label-inline"> • {zeeInfo.name}</span>}
-                              </div>
-                              <div className="message-content">{msg.text}</div>
-                              <div className="message-time">
-                                 {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                              </div>
-                           </div>
-                        );
-                      })
-                 )}
-                 <div ref={chatEndRef} />
-              </div>
-
-              {isHistory ? (
-                <div className="history-notice">
-                   <Clock size={16} />
-                   <span>This job has moved to history. Chat is now read-only.</span>
+                  )}
                 </div>
               ) : (
-                <form className="chat-input-area" onSubmit={handleSendMessage}>
-                   <input 
-                     type="text" 
-                     placeholder="Type your message here..."
-                     value={message}
-                     onChange={(e) => setMessage(e.target.value)}
-                   />
-                   <button type="submit" className="send-btn" disabled={!message.trim()}>
-                      <Send size={18} />
-                   </button>
-                </form>
+                <div className="pod-req-empty">
+                  <span>{isAdmin ? "No POD attached. Click 'Upload' to attach delivery photos." : "No Proof of Delivery photos uploaded yet."}</span>
+                </div>
               )}
+            </div>
 
-              {request.status === 'rejected' && !isLpoUser && !isHistory && (
-                 <div id="reprocess-form-anchor" className="reprocess-section-inline">
-                    <div className="reprocess-header">
-                       <h3>Submit a new proposed time</h3>
-                       <p>If you'd like the customer to review this again, pick a new date and time.</p>
+            {(isLpoUser || isAdmin) && franchisees.length > 1 && (
+              <div className="detail-section">
+                <div className="section-title">
+                  <Building2 size={18} />
+                  <h3>Franchisee Context</h3>
+                </div>
+                <div className="franchisee-list">
+                  {franchisees.map(f => (
+                    <button
+                      key={f.id}
+                      className={`zee-switch-btn ${zeeParam === f.id ? 'active' : ''}`}
+                      onClick={() => setSearchParams({ zee: f.id })}
+                    >
+                      {f.name}
+                      {zeeParam === f.id && <CheckCircle2 size={14} />}
+                    </button>
+                  ))}
+                </div>
+                <div className="context-help">
+                  <Info size={12} />
+                  <span>Actions and notifications will be sent to the selected franchisee.</span>
+                </div>
+              </div>
+            )}
+
+            {(isLpoUser || isAdmin) && (
+              <div className="detail-section">
+                <button className="copy-link-btn" onClick={() => {
+                  const url = `${window.location.origin}/request/${id}?zee=${zeeParam || ''}`;
+                  navigator.clipboard.writeText(url);
+                  alert("Coordination link copied to clipboard!");
+                }}>
+                  Copy Link for {franchisees.find(f => f.id === zeeParam)?.name || 'Franchisee'}
+                </button>
+              </div>
+            )}
+          </aside>
+
+          {/* Right: Chat Coordination */}
+          <main className="chat-interface glass-card">
+            {isExternalUser && request.status === 'awaiting-driver' && !isHistory && (
+              <div className="guest-connection-banner fade-in">
+                <div className="banner-icon pulse">
+                  <Zap size={18} />
+                </div>
+                <div className="banner-text">
+                  <strong>Keep this page open!</strong>
+                  <p>We'll notify you here with a sound when the LPO responds.</p>
+                </div>
+                {Notification.permission !== 'granted' && (
+                  <button className="btn-enable-alerts" onClick={async () => {
+                    const token = await requestNotificationPermission();
+                    if (token && id) {
+                      await saveTokenToFirestore(token, 'customer', id);
+                      alert("Notifications enabled! You'll get popups even if you're in another tab.");
+                    }
+                  }}>
+                    ENABLE ALERTS
+                  </button>
+                )}
+              </div>
+            )}
+
+            {request.status === 'rejected' && (
+              <div className="rejection-banner-inline">
+                <div className="banner-top">
+                  <XCircle size={20} color="#ff4757" />
+                  <h4>Request Declined</h4>
+                </div>
+                <div className="banner-body">
+                  <div className="banner-item">
+                    <label>Reason</label>
+                    <span>{request.rejectionReason || 'Other'}</span>
+                  </div>
+                  {request.rejectionNotes && (
+                    <div className="banner-item">
+                      <label>Notes</label>
+                      <p>{request.rejectionNotes}</p>
                     </div>
-                    <form className="reprocess-form" onSubmit={handleReprocess}>
-                       <div className="form-row">
-                          <div className="input-group">
-                             <label>New Date</label>
-                             <div className="custom-reprocess-date">
-                                <CustomDatePicker 
-                                   value={newDate}
-                                   onChange={(val) => setNewDate(val)}
-                                   min={formatDateForInput(new Date())}
-                                />
-                             </div>
+                  )}
+                </div>
+
+                {!isLpoUser && !isHistory && request.preferredTime && (
+                  <div className="reprocess-mini">
+                    <button className="btn-show-reprocess" onClick={() => {
+                      // Toggle a local state or just scroll to a form
+                      const el = document.getElementById('reprocess-form-anchor');
+                      el?.scrollIntoView({ behavior: 'smooth' });
+                    }}>
+                      PROPOSE NEW TIME
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="chat-header">
+              <MessageSquare size={20} />
+              <h2>Coordination Chat</h2>
+              <span className="live-indicator">{isHistory ? 'ARCHIVED' : 'LIVE'}</span>
+            </div>
+
+            <div className="chat-messages">
+              {(!request.chat || request.chat.length === 0) ? (
+                <div className="empty-chat">
+                  <MessageSquare size={48} />
+                  <p>Start the coordination by sending a message.</p>
+                  <span className="hint">Questions about timing, access, or billing can be discussed here.</span>
+                </div>
+              ) : (
+                request.chat
+                  .filter((msg: any) => {
+                    if (isLpoUser || isAdmin) return true;
+                    if (msg.sender === 'system') return true;
+                    // For franchisees, show messages that match their zee OR have no zee (global/legacy)
+                    return !msg.zee || msg.zee === zeeParam;
+                  })
+                  .map((msg: any, idx: number) => {
+                    if (msg.sender === 'system') {
+                      return (
+                        <div key={idx} className="system-message">
+                          <div className="system-message-content">
+                            <span className="system-icon"><Clock size={14} /></span>
+                            {msg.text}
                           </div>
-                          <div className="input-group">
-                             <label>Preferred Time</label>
-                             <input 
-                                type="time" 
-                                value={newTime}
-                                onChange={(e) => setNewTime(e.target.value)}
-                             />
+                          <div className="message-time">
+                            {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                           </div>
-                       </div>
-                       <button type="submit" className="btn-reprocess">
-                          RESUBMIT REQUEST
-                       </button>
-                    </form>
-                 </div>
+                        </div>
+                      );
+                    }
+
+                    const senderName = msg.sender === 'operator' ? 'LPO' : 'Franchisee';
+                    const zeeInfo = (isLpoUser || isAdmin) && msg.zee ? franchisees.find(f => f.id === msg.zee) : null;
+
+                    return (
+                      <div key={idx} className={`message-bubble ${msg.sender}`}>
+                        <div className="sender-label">
+                          {senderName}
+                          {zeeInfo && <span className="zee-label-inline"> • {zeeInfo.name}</span>}
+                        </div>
+                        <div className="message-content">{msg.text}</div>
+                        <div className="message-time">
+                          {new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                        </div>
+                      </div>
+                    );
+                  })
               )}
-           </main>
+              <div ref={chatEndRef} />
+            </div>
+
+            {isHistory ? (
+              <div className="history-notice">
+                <Clock size={16} />
+                <span>This job has moved to history. Chat is now read-only.</span>
+              </div>
+            ) : (
+              <form className="chat-input-area" onSubmit={handleSendMessage}>
+                <input
+                  type="text"
+                  placeholder="Type your message here..."
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                />
+                <button type="submit" className="send-btn" disabled={!message.trim()}>
+                  <Send size={18} />
+                </button>
+              </form>
+            )}
+
+            {request.status === 'rejected' && !isLpoUser && !isHistory && (
+              <div id="reprocess-form-anchor" className="reprocess-section-inline">
+                <div className="reprocess-header">
+                  <h3>Submit a new proposed time</h3>
+                  <p>If you'd like the customer to review this again, pick a new date and time.</p>
+                </div>
+                <form className="reprocess-form" onSubmit={handleReprocess}>
+                  <div className="form-row">
+                    <div className="input-group">
+                      <label>New Date</label>
+                      <div className="custom-reprocess-date">
+                        <CustomDatePicker
+                          value={newDate}
+                          onChange={(val) => setNewDate(val)}
+                          min={formatDateForInput(new Date())}
+                        />
+                      </div>
+                    </div>
+                    <div className="input-group">
+                      <label>Preferred Time</label>
+                      <input
+                        type="time"
+                        value={newTime}
+                        onChange={(e) => setNewTime(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <button type="submit" className="btn-reprocess">
+                    RESUBMIT REQUEST
+                  </button>
+                </form>
+              </div>
+            )}
+          </main>
         </div>
       </div>
 
-       {(request.status === 'pending' || request.status === 'new-time-proposed' || request.status === 'awaiting-activation') && !isHistory && (
+      {(request.status === 'pending' || request.status === 'new-time-proposed' || request.status === 'awaiting-activation') && !isHistory && (
         <div className="mobile-operator-actions mobile-only">
           <div className="actions-container">
             {isAdmin ? (
@@ -1185,21 +1188,21 @@ const RequestPage: React.FC = () => {
                   </button>
                 )}
                 {request.status === 'awaiting-activation' ? (
-                  <button 
-                    className="btn-accept shadow-teal" 
+                  <button
+                    className="btn-accept shadow-teal"
                     onClick={handleAcceptTcOnBehalf}
                     disabled={isAcceptingTc}
                     style={{ background: 'linear-gradient(135deg, #059669 0%, #10b981 100%)' }}
                   >
-                    <CheckCircle2 size={18} className={isAcceptingTc ? 'spin' : ''} /> 
+                    <CheckCircle2 size={18} className={isAcceptingTc ? 'spin' : ''} />
                     <span>{isAcceptingTc ? 'ACCEPTING...' : 'ACCEPT T&C'}</span>
                   </button>
                 ) : (
-                  <button 
-                    className="btn-accept shadow-teal" 
+                  <button
+                    className="btn-accept shadow-teal"
                     onClick={handleAccept}
                   >
-                    <CheckCircle2 size={18} /> 
+                    <CheckCircle2 size={18} />
                     <span>{request.status === 'new-time-proposed' ? 'ACCEPT TIME' : 'ACCEPT'}</span>
                   </button>
                 )}
@@ -1225,11 +1228,11 @@ const RequestPage: React.FC = () => {
                     <Clock size={18} /> PROPOSE TIME
                   </button>
                 )}
-                <button 
-                  className={`btn-accept ${request.status === 'awaiting-activation' ? 'disabled' : 'shadow-teal'}`} 
+                <button
+                  className={`btn-accept ${request.status === 'awaiting-activation' ? 'disabled' : 'shadow-teal'}`}
                   onClick={handleAccept}
                 >
-                  <CheckCircle2 size={18} /> 
+                  <CheckCircle2 size={18} />
                   <span>ACCEPT</span>
                 </button>
               </>
@@ -1240,113 +1243,113 @@ const RequestPage: React.FC = () => {
 
       {isRejectModalOpen && (
         <div className="modal-overlay">
-           <div className="modal-content">
-              <div className="modal-header">
-                 <h3>Decline Job Request</h3>
-                 <button className="close-btn" onClick={() => setIsRejectModalOpen(false)}>
-                    <XCircle size={24} />
-                 </button>
+          <div className="modal-content">
+            <div className="modal-header">
+              <h3>Decline Job Request</h3>
+              <button className="close-btn" onClick={() => setIsRejectModalOpen(false)}>
+                <XCircle size={24} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <div className="input-group">
+                <label>Reason for declining <span style={{ color: '#ff4757' }}>*</span></label>
+                <select value={rejectReason} onChange={(e) => setRejectReason(e.target.value)}>
+                  <option value="">-- Select a reason --</option>
+                  <option value="No Capacity Today">No Capacity Today</option>
+                  <option value="Outside Territory">Outside Territory</option>
+                  <option value="Vehicle Breakdown">Vehicle Breakdown</option>
+                  <option value="Service Not Offered">Service Not Offered</option>
+                  {isExternalUser && <option value="Unsuitable Time">Unsuitable Time</option>}
+                  {isExternalUser && <option value="Found Other Provider">Found Other Provider</option>}
+                  <option value="Other">Other</option>
+                </select>
               </div>
-              <div className="modal-body">
-                 <div className="input-group">
-                    <label>Reason for declining <span style={{color: '#ff4757'}}>*</span></label>
-                    <select value={rejectReason} onChange={(e) => setRejectReason(e.target.value)}>
-                       <option value="">-- Select a reason --</option>
-                       <option value="No Capacity Today">No Capacity Today</option>
-                       <option value="Outside Territory">Outside Territory</option>
-                       <option value="Vehicle Breakdown">Vehicle Breakdown</option>
-                       <option value="Service Not Offered">Service Not Offered</option>
-                       {isExternalUser && <option value="Unsuitable Time">Unsuitable Time</option>}
-                       {isExternalUser && <option value="Found Other Provider">Found Other Provider</option>}
-                       <option value="Other">Other</option>
-                    </select>
-                 </div>
-                 <div className="input-group">
-                    <label>Additional Notes <span style={{color: '#ff4757'}}>*</span></label>
-                    <textarea 
-                       placeholder={isLpoUser ? "Please provide details for the Franchisee and dispatch team..." : "Please let us know why you are declining this request..."}
-                       value={rejectNotes}
-                       onChange={(e) => setRejectNotes(e.target.value)}
-                    />
-                 </div>
+              <div className="input-group">
+                <label>Additional Notes <span style={{ color: '#ff4757' }}>*</span></label>
+                <textarea
+                  placeholder={isLpoUser ? "Please provide details for the Franchisee and dispatch team..." : "Please let us know why you are declining this request..."}
+                  value={rejectNotes}
+                  onChange={(e) => setRejectNotes(e.target.value)}
+                />
               </div>
-              <div className="modal-actions">
-                 <button className="btn-cancel" onClick={() => setIsRejectModalOpen(false)}>CANCEL</button>
-                 <button className="btn-confirm-reject" onClick={submitReject}>CONFIRM DECLINE</button>
-              </div>
-           </div>
+            </div>
+            <div className="modal-actions">
+              <button className="btn-cancel" onClick={() => setIsRejectModalOpen(false)}>CANCEL</button>
+              <button className="btn-confirm-reject" onClick={submitReject}>CONFIRM DECLINE</button>
+            </div>
+          </div>
         </div>
       )}
 
       {isTimeModalOpen && (
         <div className="modal-overlay">
-           <div className="modal-content">
-              <div className="modal-header">
-                 <h3>Propose New Time</h3>
-                 <button className="close-btn" onClick={() => setIsTimeModalOpen(false)}>
-                    <XCircle size={24} />
-                 </button>
+          <div className="modal-content">
+            <div className="modal-header">
+              <h3>Propose New Time</h3>
+              <button className="close-btn" onClick={() => setIsTimeModalOpen(false)}>
+                <XCircle size={24} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <p style={{ color: 'var(--ink-soft)', fontSize: '0.9rem', marginBottom: '10px' }}>
+                If you can't make the requested time, please suggest a new "Service at or after" time for the customer to review.
+              </p>
+              <div className="input-group">
+                <label>Proposed Completion Time</label>
+                <input
+                  type="time"
+                  value={proposedTime}
+                  onChange={(e) => setProposedTime(e.target.value)}
+                />
               </div>
-              <div className="modal-body">
-                 <p style={{ color: 'var(--ink-soft)', fontSize: '0.9rem', marginBottom: '10px' }}>
-                   If you can't make the requested time, please suggest a new "Service at or after" time for the customer to review.
-                 </p>
-                 <div className="input-group">
-                    <label>Proposed Completion Time</label>
-                    <input 
-                       type="time" 
-                       value={proposedTime}
-                       onChange={(e) => setProposedTime(e.target.value)}
-                    />
-                 </div>
-              </div>
-              <div className="modal-actions">
-                 <button className="btn-cancel" onClick={() => setIsTimeModalOpen(false)}>CANCEL</button>
-                 <button className="btn-confirm-time shadow-teal" onClick={handleProposeNewTime} disabled={!proposedTime}>
-                   SUBMIT PROPOSAL
-                 </button>
-              </div>
-           </div>
+            </div>
+            <div className="modal-actions">
+              <button className="btn-cancel" onClick={() => setIsTimeModalOpen(false)}>CANCEL</button>
+              <button className="btn-confirm-time shadow-teal" onClick={handleProposeNewTime} disabled={!proposedTime}>
+                SUBMIT PROPOSAL
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
       {isAcceptModalOpen && (
         <div className="modal-overlay">
-           <div className="modal-content">
-              <div className="modal-header">
-                 <h3>Accept Job Request</h3>
-                 <button className="close-btn" onClick={() => setIsAcceptModalOpen(false)}>
-                    <XCircle size={24} />
-                 </button>
+          <div className="modal-content">
+            <div className="modal-header">
+              <h3>Accept Job Request</h3>
+              <button className="close-btn" onClick={() => setIsAcceptModalOpen(false)}>
+                <XCircle size={24} />
+              </button>
+            </div>
+            <div className="modal-body">
+              <p style={{ color: 'var(--ink-soft)', fontSize: '0.9rem', marginBottom: '10px' }}>
+                Please provide a tentative time when the service will be performed on{' '}
+                <strong>
+                  {request?.date ? parseLocalDate(request.date).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' }) : 'today'}
+                </strong>
+                . This will be shared with the customer.
+              </p>
+              <div className="input-group">
+                <label>Tentative Service Time</label>
+                <input
+                  type="time"
+                  value={tentativeTime}
+                  onChange={(e) => setTentativeTime(e.target.value)}
+                />
               </div>
-              <div className="modal-body">
-                 <p style={{ color: 'var(--ink-soft)', fontSize: '0.9rem', marginBottom: '10px' }}>
-                   Please provide a tentative time when the service will be performed on{' '}
-                   <strong>
-                     {request?.date ? parseLocalDate(request.date).toLocaleDateString('en-AU', { weekday: 'short', day: 'numeric', month: 'short' }) : 'today'}
-                   </strong>
-                   . This will be shared with the customer.
-                 </p>
-                 <div className="input-group">
-                    <label>Tentative Service Time</label>
-                    <input 
-                       type="time" 
-                       value={tentativeTime}
-                       onChange={(e) => setTentativeTime(e.target.value)}
-                    />
-                 </div>
-              </div>
-              <div className="modal-actions">
-                 <button className="btn-cancel" onClick={() => setIsAcceptModalOpen(false)}>CANCEL</button>
-                 <button className="btn-confirm-time shadow-teal" onClick={() => confirmAccept()} disabled={!tentativeTime}>
-                   CONFIRM ACCEPTANCE
-                 </button>
-              </div>
-           </div>
+            </div>
+            <div className="modal-actions">
+              <button className="btn-cancel" onClick={() => setIsAcceptModalOpen(false)}>CANCEL</button>
+              <button className="btn-confirm-time shadow-teal" onClick={() => confirmAccept()} disabled={!tentativeTime}>
+                CONFIRM ACCEPTANCE
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
-      <PodModal 
+      <PodModal
         isOpen={isPodModalOpen}
         onClose={() => setIsPodModalOpen(false)}
         job={request}
