@@ -25,6 +25,16 @@ export interface ActiveOrScheduledJobsCheck {
 }
 
 /**
+ * Returns true if a recurring schedule is no longer active (cancelled, rejected, deleted, or stopped).
+ */
+function isScheduleFinished(sched: any): boolean {
+  return (
+    ['cancelled', 'rejected', 'deleted'].includes(sched.status) ||
+    sched.recurrenceStatus === 'stopped'
+  );
+}
+
+/**
  * Checks whether a given record (job, request, schedule) belongs to a customer.
  * Matches on doc ID, NetSuite ID, company ID, or sanitized company name.
  */
@@ -117,8 +127,7 @@ export async function checkSubcustomerCanBeModified(
       const sched: any = { id: docSnap.id, ...docSnap.data() };
       if (!doesRecordMatchCustomer(sched, customer)) return;
 
-      const isFinished = ['cancelled', 'rejected', 'deleted'].includes(sched.status);
-      if (!isFinished) {
+      if (!isScheduleFinished(sched)) {
         scheduledJobs.push({ ...sched, source: 'recurring-schedule' });
       }
     });
@@ -200,8 +209,7 @@ export async function checkLpoCanBeDeleted(lpoId: string): Promise<ActiveOrSched
     // 3. Check recurring schedules under this LPO
     schedSnap.docs.forEach(docSnap => {
       const sched: any = { id: docSnap.id, ...docSnap.data() };
-      const isFinished = ['cancelled', 'rejected', 'deleted'].includes(sched.status);
-      if (!isFinished) {
+      if (!isScheduleFinished(sched)) {
         scheduledJobs.push({ ...sched, source: 'recurring-schedule' });
       }
     });
